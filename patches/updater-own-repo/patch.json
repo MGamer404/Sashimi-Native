@@ -1,0 +1,61 @@
+{
+  "id": "updater-own-repo",
+  "title": "In-app updater checks this repository, and only offers its own kind of APK",
+  "description": "The app's updater asks the original repository for new releases, and only when the app id is the original one. This points it at the Sashimi repository and the Sashimi app id, and makes it pick the APK of its own variant when a release holds several. The values come from the workflow (SASHIMI_REPO, SASHIMI_APP_ID, SASHIMI_VARIANT), so each is written in one place. Everything else that talks to the original repository (build kits, wiki links, About page) is left alone on purpose.",
+  "assumes": [
+    {
+      "file": "android/app/src/main/java/dev/nxnative/android/UpdateCheck.java",
+      "regex": "Pattern\\ TAG\\ =\\ Pattern\\.compile\\(\"\\[vV\\]\\?\\(\\\\\\\\d\\{1,6\\}\\)\\\\\\\\\\.\\(\\\\\\\\d\\{1,6\\}\\)\\\\\\\\\\.\\(\\\\\\\\d\\{1,6\\}\\)\\(\\?:\\\\\\\\\\.\\(\\\\\\\\d\\{1,6\\}\\)\\)\\?\\(\\?:\\-\\\\\\\\d\\{1,4\\}\\)\\?\"\\);",
+      "why": "the updater must still read release tags like v0.1.11-1 and v0.1.11.1-1 (our releases use exactly the upstream tag)"
+    },
+    {
+      "file": "android/app/src/main/java/dev/nxnative/android/Updater.java",
+      "regex": "UpdateCheck\\.github\\(PEANUTS_REPO\\)",
+      "why": "the updater must still build its source from PEANUTS_REPO"
+    },
+    {
+      "file": "android/app/src/main/java/dev/nxnative/android/UpdateCheck.java",
+      "regex": "BAD_DIGEST\\.equals\\(sha256\\(a\\.digest\\)\\)",
+      "why": "the updater must still check the downloaded APK against GitHub's SHA-256 digest"
+    },
+    {
+      "file": "android/app/src/main/java/dev/peanuts/update/ApkCheck.java",
+      "regex": "OTHER_SIGNER",
+      "why": "the updater must still refuse an APK signed by someone else (our own key is what makes an update acceptable)"
+    }
+  ],
+  "edits": [
+    {
+      "file": "android/app/src/main/java/dev/nxnative/android/Updater.java",
+      "find": "static final String PEANUTS_REPO = \"igawa6/peanuts-native\";",
+      "replace": "static final String PEANUTS_REPO = \"{{env:SASHIMI_REPO}}\";"
+    },
+    {
+      "file": "android/app/src/main/java/dev/nxnative/android/Updater.java",
+      "find": "BuildConfig.APPLICATION_ID.equals(\"dev.nxnative.android.peanuts\")",
+      "replace": "BuildConfig.APPLICATION_ID.equals(\"dev.nxnative.android.{{env:SASHIMI_APP_ID}}\")"
+    },
+    {
+      "file": "android/app/src/main/java/dev/nxnative/android/UpdateCheck.java",
+      "find": "if (!a.name.toLowerCase(Locale.ROOT).endsWith(\".apk\") || !allowedAsset(a.url, r.source)) continue;",
+      "replace": "if (!a.name.toLowerCase(Locale.ROOT).endsWith(\"-{{env:SASHIMI_VARIANT}}.apk\") || !allowedAsset(a.url, r.source)) continue;"
+    }
+  ],
+  "verify": [
+    {
+      "type": "dex-string",
+      "text": "{{env:SASHIMI_REPO}}",
+      "why": "the updater points at our repository"
+    },
+    {
+      "type": "dex-string",
+      "text": "dev.nxnative.android.{{env:SASHIMI_APP_ID}}",
+      "why": "the updater accepts our app id"
+    },
+    {
+      "type": "dex-string",
+      "text": "-{{env:SASHIMI_VARIANT}}.apk",
+      "why": "the updater picks its own variant's file"
+    }
+  ]
+}

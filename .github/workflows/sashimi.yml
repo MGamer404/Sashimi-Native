@@ -1,0 +1,425 @@
+# Sashimi Native: watches igawa6/peanuts-native for a new release, applies our patches to that exact release's source, builds
+# THREE variants (standard, fps-only, shortcut-picker-only), signs them with our own key and publishes them as one release here.
+#
+#   detect  -> is there an upstream release we have not built yet? (fails closed: any doubt stops, nothing is guessed)
+#   build   -> one job per variant (variants.json). Runs upstream's build code, so it has NO secrets and a read-only token.
+#   sign    -> one job per variant. Holds the signing key, runs only apksigner, never any upstream code, and only signs an
+#              APK whose build job really succeeded.
+#   publish -> one release with every variant that got built (a failed variant never blocks the others). The release is
+#              created as a draft and goes live only when every file is uploaded.
+#   notify  -> if anything failed, ONE issue per upstream tag.
+#
+# Safety: all third-party actions are pinned to commit IDs; secrets and the write token are never present while upstream code runs.
+name: sashimi
+
+on:
+  schedule:
+    - cron: '17 */3 * * *'          # every 3 hours
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Upstream tag to build (empty = the latest upstream release), for example v0.1.10-1'
+        required: false
+        default: ''
+      force:
+        description: 'Build again even if this tag already has a Sashimi release (existing files of the same names are replaced)'
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: sashimi
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: igawa6/peanuts-native
+  SASHIMI_APP_ID: sashimi          # dev.nxnative.android.sashimi: the same in every variant, so they replace one another
+
+jobs:
+  detect:
+    name: Is there a new upstream release?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      actions: write                # keep the schedule alive (GitHub switches schedules off after 60 quiet days)
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    outputs:
+      build: ${{ steps.d.outputs.build }}
+      tag: ${{ steps.d.outputs.tag }}
+      sha: ${{ steps.d.outputs.sha }}
+      ver: ${{ steps.d.outputs.ver }}
+      code: ${{ steps.d.outputs.code }}
+      matrix: ${{ steps.d.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Keep the schedule alive
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/sashimi.yml/enable" || true
+      - name: Decide
+        id: d
+        env:
+          IN_TAG: ${{ inputs.tag }}
+          IN_FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          tag="$IN_TAG"
+          if [ -z "$tag" ]; then
+            tag=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
+          fi
+          echo "upstream tag: $tag"
+          # the name and the version code come from ONE tool (tools/version_code.py); a tag that does not fit stops everything
+          vc=$(python3 tools/version_code.py "$tag") || { echo "::error::$vc"; exit 1; }
+          read -r ver code <<< "$vc"
+          # resolve the tag to a commit ONCE: every variant builds exactly this commit, even if upstream moves the tag meanwhile
+          sha=$(gh api "repos/$UPSTREAM/commits/$tag" --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve $tag to a commit"; exit 1; }
+          build=true
+          # Our release has the same tag as upstream's: the app's updater only understands tags like v0.1.10-1.
+          # Fail closed: only a plain 404 means "no such release"; any other answer stops the run.
+          if out=$(gh api "repos/$GH_REPO/releases/tags/$tag" 2>&1); then
+            if [ "$(echo "$out" | jq -r .draft)" = "false" ]; then
+              echo "already built and published: $tag"; build=false
+            else
+              echo "a draft of $tag is left over from a failed run: it will be replaced"
+            fi
+          elif ! echo "$out" | grep -q "HTTP 404"; then
+            echo "::error::could not tell whether $tag is already released: $out"; exit 1
+          fi
+          if [ "$build" = true ] && [ "$IN_FORCE" != "true" ]; then
+            # never go backwards: Android refuses an APK whose version code is lower than the installed one
+            have=$(gh release list --limit 200 --json tagName,isDraft --jq '.[] | select(.isDraft | not) | .tagName' | xargs -r python3 tools/version_code.py --max)
+            have=${have:-0}
+            if [ "$code" -le "$have" ]; then echo "version code $code is not newer than the newest published ($have): not building"; build=false; fi
+          fi
+          if [ "$build" = true ] && [ "$IN_FORCE" != "true" ]; then
+            # a failed build of this tag has an open issue: do not retry every 3 hours until it is closed
+            open=$(gh issue list --state open --label build-failed --search "\"$tag\" in:title" --json number --jq 'length')
+            if [ "$open" != "0" ]; then echo "open build-failed issue for $tag: waiting for it to be closed"; build=false; fi
+          fi
+          {
+            echo "build=$build"; echo "tag=$tag"; echo "sha=$sha"; echo "ver=$ver"; echo "code=$code"
+            echo "matrix=$(jq -c '[.[] | {name: .name, title: .title}]' variants.json)"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.variant.name }}
+    needs: detect
+    if: needs.detect.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read                # nothing else: this job runs upstream's build code
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.detect.outputs.matrix) }}
+    env:
+      TAG: ${{ needs.detect.outputs.tag }}
+      SHA: ${{ needs.detect.outputs.sha }}
+      VER: ${{ needs.detect.outputs.ver }}
+      CODE: ${{ needs.detect.outputs.code }}
+      SASHIMI_VARIANT: ${{ matrix.variant.name }}
+      SASHIMI_REPO: ${{ github.repository }}      # filled into the updater patch: where the app looks for updates
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: patcher
+          persist-credentials: false
+
+      - name: Check the patches themselves
+        run: python3 patcher/tools/sashimi_patch.py --lint
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/share/swift /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # python3-fonttools: upstream's build makes the button-icon font with it. Without it the build still says "successful" but the
+      # app shows "?" for its icons, so the finished APK is also checked for the font (verify_apk.py, patches/_baseline.json).
+      - name: Install zsh (the upstream build script needs it), cmake, ninja and the font tool
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq zsh cmake ninja-build unzip python3-fonttools
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Get the upstream source at exactly the commit detect resolved
+        run: |
+          set -euo pipefail
+          git init -q upstream
+          git -C upstream remote add origin "https://github.com/$UPSTREAM.git"
+          git -C upstream fetch -q --depth 1 origin "$SHA"
+          git -C upstream checkout -q --detach FETCH_HEAD
+          test "$(git -C upstream rev-parse HEAD)" = "$SHA"
+          git -C upstream log --oneline -1
+          echo "$SHA" > "$RUNNER_TEMP/upstream-sha.txt"
+
+      - name: Android SDK packages, the versions upstream's build asks for
+        run: |
+          B=upstream/android/app/build.gradle
+          NDK=$(grep -oP "ndkVersion '\K[0-9.]+" "$B" | head -1)
+          SDK=$(grep -oP "compileSdk \K[0-9]+" "$B" | head -1)
+          CMK=$(grep -oP "cmake \{ path '[^']+'; version '\K[0-9.]+" "$B" | head -1)
+          echo "NDK=$NDK compileSdk=$SDK cmake=$CMK"
+          if [ -z "$NDK" ] || [ -z "$SDK" ] || [ -z "$CMK" ]; then echo "::error::could not read the NDK, SDK or cmake version from upstream's build.gradle"; exit 1; fi
+          SDKM="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" "platforms;android-$SDK" "build-tools;$SDK.0.0" "ndk;$NDK" "cmake;$CMK"
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/$NDK" >> "$GITHUB_ENV"
+          printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT" > upstream/android/app/local.properties
+
+      - name: Apply our patches (stops, writing nothing, if any does not fit)
+        run: |
+          python3 patcher/tools/sashimi_patch.py --source upstream --variant "$SASHIMI_VARIANT" --report "$RUNNER_TEMP/report.json"
+
+      - name: Java tests of the patches, on the patched source
+        run: python3 patcher/tools/run_jvm_tests.py --source upstream --variant "$SASHIMI_VARIANT"
+
+      - name: Build the on-device packer stage
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw"
+          cd upstream
+          zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/pw" all
+
+      - name: Build the APK
+        run: |
+          cd upstream/android/app
+          chmod +x ./gradlew
+          ./gradlew -PnxPackStage="$RUNNER_TEMP/pw/stage" -PnxApp=peanuts -PnxVersion="$VER" -PnxVersionCode="$CODE" \
+            -PnxAppId="$SASHIMI_APP_ID" -PnxLabel="Sashimi Native" apk
+          ls -la out/
+
+      - name: Check what is inside the finished APK (and what is not)
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          apk="$out/SashimiNative-$VER-$SASHIMI_VARIANT.apk"
+          cp "$(ls upstream/android/app/out/*.apk | head -1)" "$apk"
+          python3 patcher/tools/verify_apk.py --apk "$apk" --variant "$SASHIMI_VARIANT" \
+            --package "dev.nxnative.android.$SASHIMI_APP_ID" --code "$CODE" --report "$RUNNER_TEMP/report.json"
+          cp "$RUNNER_TEMP/report.json" "$out/report.json"
+          cp "$RUNNER_TEMP/upstream-sha.txt" "$out/upstream-sha.txt"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-${{ matrix.variant.name }}
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+          retention-days: 3
+
+  sign:
+    name: Sign ${{ matrix.variant.name }}
+    needs: [detect, build]
+    if: ${{ !cancelled() && needs.detect.outputs.build == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read                 # to ask which build jobs really succeeded
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.detect.outputs.matrix) }}
+    env:
+      VER: ${{ needs.detect.outputs.ver }}
+      CODE: ${{ needs.detect.outputs.code }}
+      SHA: ${{ needs.detect.outputs.sha }}
+      VARIANT: ${{ matrix.variant.name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # An artifact is only as good as the job that made it: a build job that failed may have uploaded something anyway
+      # (upstream's build code runs there). So an APK is signed only when GitHub says THAT build job succeeded.
+      - name: Did this variant's build job succeed?
+        id: built
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          c=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --jq ".jobs[] | select(.name == \"Build $VARIANT\") | .conclusion" | head -1)
+          echo "build job of $VARIANT: ${c:-none}"
+          if [ "$c" = "success" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Get the unsigned APK (a download that fails here fails the job)
+        if: steps.built.outputs.ok == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned-${{ matrix.variant.name }}
+          path: in
+      - name: Check it is the right app, then sign it with our own key
+        if: steps.built.outputs.ok == 'true'
+        env:
+          KS_B64: ${{ secrets.SASHIMI_KEYSTORE_B64 }}
+          KEY_PASS: ${{ secrets.SASHIMI_KEY_PASS }}
+          EXPECTED_CERT: ${{ vars.SASHIMI_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KS_B64" ] || [ -z "$KEY_PASS" ]; then
+            echo "::error::Secrets SASHIMI_KEYSTORE_B64 and SASHIMI_KEY_PASS are not set. Refusing to publish an APK signed with a throwaway key."
+            exit 1
+          fi
+          if [ -z "$EXPECTED_CERT" ]; then
+            echo "::error::The repository variable SASHIMI_CERT_SHA256 (the SHA-256 of your signing certificate) is not set, so a wrong key could not be noticed."
+            exit 1
+          fi
+          BT=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)
+          trap 'rm -f "$RUNNER_TEMP/sashimi.jks"' EXIT
+          mkdir -p out
+          apk="out/SashimiNative-$VER-$VARIANT.apk"
+          cp "in/SashimiNative-$VER-$VARIANT.apk" "$apk"
+          # what we are about to sign must be our app: right package, the agreed version code, not debuggable
+          python3 tools/verify_apk.py --apk "$apk" --variant "$VARIANT" --package "dev.nxnative.android.$SASHIMI_APP_ID" \
+            --code "$CODE" --identity-only --aapt2 "$BT/aapt2"
+          test "$(cat in/upstream-sha.txt)" = "$SHA"
+          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/sashimi.jks"
+          # the Gradle build signs with a debug key; apksigner replaces that signature with ours
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/sashimi.jks" --ks-key-alias sashimi \
+            --ks-pass env:KEY_PASS --key-pass env:KEY_PASS "$apk"
+          rm -f "$RUNNER_TEMP/sashimi.jks"
+          "$BT/apksigner" verify --print-certs "$apk" | tee certs.txt
+          got=$(grep -m1 "certificate SHA-256 digest" certs.txt | sed 's/.*: //' | tr -d ' :' | tr 'A-F' 'a-f')
+          want=$(echo "$EXPECTED_CERT" | tr -d ' :' | tr 'A-F' 'a-f')
+          if [ "$got" != "$want" ]; then
+            echo "::error::The APK is signed with certificate $got, not the expected $want. The key in the secret is not your key. Nothing will be published."
+            exit 1
+          fi
+          echo "$got" > out/cert-sha256.txt
+          cp in/report.json out/report.json
+          cp in/upstream-sha.txt out/upstream-sha.txt
+          ls -la out
+      - name: Keep the signed APK
+        if: steps.built.outputs.ok == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-${{ matrix.variant.name }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: Publish the release
+    needs: [detect, sign]
+    if: ${{ !cancelled() && needs.detect.outputs.build == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write               # create the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.detect.outputs.tag }}
+      VER: ${{ needs.detect.outputs.ver }}
+      SHA: ${{ needs.detect.outputs.sha }}
+      MATRIX: ${{ needs.detect.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Get every signed variant there is
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          pattern: signed-*
+      - name: Create the release (a draft first, live only when every file is uploaded)
+        run: |
+          set -euo pipefail
+          ls -R dist || true
+          shopt -s nullglob
+          apks=(dist/*/SashimiNative-*.apk)
+          if [ ${#apks[@]} -eq 0 ]; then echo "::error::no variant was built, so there is nothing to publish"; exit 1; fi
+          # every variant must be signed with the SAME key, and be built from the SAME upstream commit
+          if [ "$(cat dist/*/cert-sha256.txt | sort -u | wc -l)" != "1" ]; then echo "::error::the variants are not signed with one key"; exit 1; fi
+          if [ "$(cat dist/*/upstream-sha.txt | sort -u)" != "$SHA" ]; then echo "::error::the variants were not all built from commit $SHA"; exit 1; fi
+          missing=""
+          {
+            echo "Peanuts Native **$VER** (upstream release [\`$TAG\`](https://github.com/$UPSTREAM/releases/tag/$TAG), commit \`${SHA:0:12}\`) with Sashimi patches."
+            echo
+            echo "All variants share one app (\`dev.nxnative.android.sashimi\`), one signing key and one version code, so any of them installs over any other and keeps your saves. The in-app updater of each variant offers the same variant."
+            echo
+            echo "| File | Patches (status) |"
+            echo "|---|---|"
+            for name in $(echo "$MATRIX" | jq -r '.[].name'); do
+              f="dist/signed-$name/report.json"
+              if [ -f "$f" ]; then
+                echo "| \`SashimiNative-$VER-$name.apk\` | $(jq -r '[.patches[] | select(.patch != "_baseline") | "\(.patch) (\(.status))"] | join(", ")' "$f") |"
+              else
+                missing="$missing $name"
+                echo "| ~~\`SashimiNative-$VER-$name.apk\`~~ | **not built** (a patch no longer fits this upstream version; see the issue) |"
+              fi
+            done
+            echo
+            echo "A patch marked \`upstream-has-it\` was skipped because the original app already has that feature."
+            echo
+            echo "**Licence:** this build includes GPL-3.0-or-later code (Lossless Scaling frame generation, ported from Eden), so the APK is GPL-3.0-or-later as a whole. The source is the upstream release above plus the small patches in this repository (\`patches/\`), built from commit \`${GITHUB_SHA:0:12}\` of this repository."
+          } > notes.md
+          # a draft left over from an earlier failed run is invisible to the app: replace it
+          for id in $(gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\" and .draft) | .id"); do
+            gh api -X DELETE "repos/$GH_REPO/releases/$id"
+          done
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # a forced rebuild of a live release: replace the files of the same names, keep the rest, never delete the release
+            gh release upload "$TAG" "${apks[@]}" --clobber
+            gh release edit "$TAG" --notes-file notes.md --title "Sashimi Native $VER"
+          else
+            gh release create "$TAG" "${apks[@]}" --draft --title "Sashimi Native $VER" --notes-file notes.md --target "$GITHUB_SHA"
+            # drafts are not found by tag, so the draft is handled by its id
+            id=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\" and .draft) | .id" | head -1)
+            [ -n "$id" ] || { echo "::error::the draft release was not found"; exit 1; }
+            names=$(gh api "repos/$GH_REPO/releases/$id" --jq '.assets[] | select(.state == "uploaded") | .name')
+            for a in "${apks[@]}"; do
+              echo "$names" | grep -qx "$(basename "$a")" || { echo "::error::$(basename "$a") did not upload"; exit 1; }
+            done
+            gh api -X PATCH "repos/$GH_REPO/releases/$id" -F draft=false
+          fi
+          if [ -n "$missing" ]; then echo "::warning::not built:$missing"; fi
+
+  notify:
+    name: Report a failure
+    needs: [detect, build, sign, publish]
+    if: ${{ always() && needs.detect.outputs.build == 'true' && (needs.build.result != 'success' || needs.sign.result != 'success' || needs.publish.result != 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.detect.outputs.tag }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      BUILD: ${{ needs.build.result }}
+      SIGN: ${{ needs.sign.result }}
+      PUBLISH: ${{ needs.publish.result }}
+    steps:
+      - name: Open one issue per upstream tag
+        run: |
+          set -euo pipefail
+          title="Build problem for upstream $TAG"
+          gh label create build-failed --color B60205 --description "the Sashimi build failed" >/dev/null 2>&1 || true
+          n=$(gh issue list --state open --label build-failed --search "\"$title\" in:title" --json number --jq 'length')
+          if [ "$n" = "0" ]; then
+            gh issue create --label build-failed --title "$title" --body "At least one variant did not get built or published (build: $BUILD, sign: $SIGN, publish: $PUBLISH).
+
+          The usual cause: the original app changed code that one of our patches edits or relies on. The build log names the patch, the file and the snippet. Variants that do not contain that patch are still published; the others are not.
+
+          Run: $RUN
+
+          What happens next: if NOTHING was published for this version, closing this issue lets the schedule try again. If some variants were published, the schedule treats the version as done: fix the patch, then run the workflow by hand with **force** to build again (files of the same names are replaced)."
+          fi

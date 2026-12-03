@@ -1,0 +1,152 @@
+# Early warning. Runs the patches against upstream WITHOUT building the app (minutes, not an hour):
+#   * the latest release   -> a problem here is real, it would stop a build
+#   * upstream's main/dev  -> a heads-up: the NEXT release would break a variant
+# It applies every variant for real, then runs the Java test of the fps patch on the patched source (the same two checks
+# the real build makes before it spends an hour compiling). Also runs the patcher's own tests whenever this repository changes.
+#
+# The issues token is only handed to the steps that open or close issues; the steps that apply patches and run Java never see it.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '41 5 * * *'            # every day
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UPSTREAM: igawa6/peanuts-native
+
+jobs:
+  tests:
+    name: Patcher tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Lint
+        run: python3 tools/sashimi_patch.py --lint
+      - name: Tests against the latest upstream release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
+          git clone -q --depth 1 --branch "$tag" "https://github.com/$UPSTREAM.git" upstream
+          env -u GH_TOKEN python3 tests/test_patch.py --upstream upstream
+
+  ahead:
+    name: Would upstream ${{ matrix.ref }} break a variant?
+    # not for pull requests: they run code from a branch, and this job may open issues
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [latest-release, main, dev]
+    env:
+      REF: ${{ matrix.ref }}
+      SASHIMI_REPO: ${{ github.repository }}
+      SASHIMI_APP_ID: sashimi
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Get that upstream version
+        id: up
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ref="$REF"
+          if [ "$ref" = latest-release ]; then ref=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name); fi
+          url="https://github.com/$UPSTREAM.git"
+          set +e; git ls-remote --exit-code "$url" "refs/heads/$ref" "refs/tags/$ref" > /dev/null; rc=$?; set -e
+          if [ $rc -eq 2 ]; then echo "upstream has no '$ref': nothing to check"; echo "missing=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ $rc -ne 0 ]; then echo "::error::could not ask upstream about '$ref' (exit $rc)"; exit 1; fi
+          git clone -q --depth 1 --branch "$ref" "$url" upstream
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          git -C upstream log --oneline -1
+      - name: Try every variant (patch for real, then the Java test; the tree is reset after each)
+        id: try
+        if: steps.up.outputs.missing != 'true'
+        run: |
+          failed=""
+          : > summary.txt
+          for v in $(jq -r '.[].name' variants.json); do
+            echo "::group::$v"
+            export SASHIMI_VARIANT="$v"
+            if python3 tools/sashimi_patch.py --source upstream --variant "$v" > "out-$v.txt" 2>&1; then
+              if python3 tools/run_jvm_tests.py --source upstream --variant "$v" >> "out-$v.txt" 2>&1; then
+                echo "$v: ok" | tee -a summary.txt
+              else
+                echo "$v: BREAKS (a Java test of a patch fails on the patched source)" | tee -a summary.txt
+                failed="$failed $v"; tail -12 "out-$v.txt" >> summary.txt
+              fi
+            else
+              echo "$v: BREAKS" | tee -a summary.txt
+              failed="$failed $v"
+              grep -E "FAILED|ASSUMPTION|UPSTREAM CODE" "out-$v.txt" | head -6 >> summary.txt || true
+            fi
+            cat "out-$v.txt"
+            git -C upstream checkout -q -- . && git -C upstream clean -fdq
+            echo "::endgroup::"
+          done
+          echo "failed=${failed# }" >> "$GITHUB_OUTPUT"
+      - name: Open or close the heads-up issue
+        if: steps.up.outputs.missing != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FAILED: ${{ steps.try.outputs.failed }}
+          UPREF: ${{ steps.up.outputs.ref }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" = latest-release ]; then
+            title="Patches do not fit the latest upstream release ($UPREF)"; label=patch-broken; color=B60205
+          else
+            title="Heads-up: upstream $REF would break a variant of the next release"; label=upcoming-break; color=FBCA04
+          fi
+          gh label create "$label" --color "$color" >/dev/null 2>&1 || true
+          open=$(gh issue list --state open --label "$label" --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          # older issues of the same kind for this ref (the release tag in the title changes)
+          export PFX="$(echo "$title" | cut -c1-40)"
+          stale=$(gh issue list --state open --label "$label" --json number,title --jq '[.[] | select(.title | startswith(env.PFX)) | .number] | .[]')
+          if [ -z "$FAILED" ]; then
+            for n in $stale; do gh issue close "$n" --comment "Everything fits again ($UPREF). Closed automatically."; done
+            exit 0
+          fi
+          if [ -z "$open" ]; then
+            gh issue create --label "$label" --title "$title" --body "Checked upstream \`$UPREF\` against every variant. These would break: **$FAILED**
+
+          \`\`\`
+          $(cat summary.txt)
+          \`\`\`
+
+          Run: $RUN
+
+          Nothing was built or published. This is an early warning: the other variants are fine. It closes itself when the patches fit again."
+          fi
+      - name: Fail if the latest release does not fit
+        if: steps.try.outputs.failed != '' && matrix.ref == 'latest-release'
+        run: exit 1

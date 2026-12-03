@@ -1,0 +1,34 @@
+{
+  "id": "not-debuggable",
+  "title": "The app is not debuggable",
+  "description": "Upstream's build makes every build that is not its signed release debuggable (build.gradle: debuggable !(nxLive || nxRelease)), which lets anyone with adb read the app's private data (run-as). Our APKs are installed on people's phones, so they are built not debuggable, as upstream's own release is. Nothing in the app depends on the debuggable flag.",
+  "skip_if": [
+    {
+      "file": "android/app/build.gradle",
+      "regex": "debuggable false"
+    }
+  ],
+  "assumes": [
+    {
+      "file": "android/app/build.gradle",
+      "regex": "release \\{\\s+minifyEnabled false",
+      "why": "the release build type must still be the one the 'apk' task packages"
+    }
+  ],
+  "edits": [
+    {
+      "file": "android/app/build.gradle",
+      "find": "debuggable !(nxLive || nxRelease)",
+      "replace": "debuggable false"
+    }
+  ],
+  "verify": [
+    {
+      "type": "badging",
+      "text": "application-debuggable",
+      "present": false,
+      "generic": true,
+      "why": "the app is not debuggable"
+    }
+  ]
+}
