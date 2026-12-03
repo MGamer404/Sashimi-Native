@@ -55,12 +55,16 @@ jobs:
       ver: ${{ steps.d.outputs.ver }}
       code: ${{ steps.d.outputs.code }}
       matrix: ${{ steps.d.outputs.matrix }}
+      all: ${{ steps.d.outputs.all }}
+      apk_url: ${{ steps.d.outputs.apk_url }}
+      apk_digest: ${{ steps.d.outputs.apk_digest }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Keep the schedule alive
-        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/sashimi.yml/enable" || true
+        run: |
+          for w in sashimi.yml check.yml; do gh api -X PUT "repos/$GH_REPO/actions/workflows/$w/enable" || echo "::warning::could not keep $w enabled"; done
       - name: Decide
         id: d
         env:
@@ -79,19 +83,28 @@ jobs:
           # resolve the tag to a commit ONCE: every variant builds exactly this commit, even if upstream moves the tag meanwhile
           sha=$(gh api "repos/$UPSTREAM/commits/$tag" --jq .sha)
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve $tag to a commit"; exit 1; }
+          all=$(jq -c '[.[] | {name: .name, title: .title}]' variants.json)
+          matrix="$all"
           build=true
+          published=false
           # Our release has the same tag as upstream's: the app's updater only understands tags like v0.1.10-1.
           # Fail closed: only a plain 404 means "no such release"; any other answer stops the run.
           if out=$(gh api "repos/$GH_REPO/releases/tags/$tag" 2>&1); then
             if [ "$(echo "$out" | jq -r .draft)" = "false" ]; then
-              echo "already built and published: $tag"; build=false
+              published=true
+              if [ "$IN_FORCE" != "true" ]; then
+                # published, but perhaps not every variant: build only those whose file is not there yet
+                have_files=$(echo "$out" | jq -c '[.assets[].name]')
+                matrix=$(jq -c --argjson have "$have_files" --arg v "$ver" '[.[] | select(("SashimiNative-" + $v + "-" + .name + ".apk") as $f | ($have | index($f)) | not)]' <<< "$all")
+                if [ "$matrix" = "[]" ]; then echo "already built and published: $tag"; build=false; else echo "published, but still missing: $matrix"; fi
+              fi
             else
               echo "a draft of $tag is left over from a failed run: it will be replaced"
             fi
           elif ! echo "$out" | grep -q "HTTP 404"; then
             echo "::error::could not tell whether $tag is already released: $out"; exit 1
           fi
-          if [ "$build" = true ] && [ "$IN_FORCE" != "true" ]; then
+          if [ "$build" = true ] && [ "$published" = false ] && [ "$IN_FORCE" != "true" ]; then
             # never go backwards: Android refuses an APK whose version code is lower than the installed one
             have=$(gh release list --limit 200 --json tagName,isDraft --jq '.[] | select(.isDraft | not) | .tagName' | xargs -r python3 tools/version_code.py --max)
             have=${have:-0}
@@ -102,9 +115,18 @@ jobs:
             open=$(gh issue list --state open --label build-failed --search "\"$tag\" in:title" --json number --jq 'length')
             if [ "$open" != "0" ]; then echo "open build-failed issue for $tag: waiting for it to be closed"; build=false; fi
           fi
+          apk_url=""; apk_digest=""
+          if [ "$build" = true ]; then
+            # the official APK of this release: the build takes the shader prewarm data from it
+            line=$(gh api "repos/$UPSTREAM/releases/tags/$tag" --jq '[.assets[] | select(.name | endswith(".apk"))][0] // {} | "\(.browser_download_url // "") \(.digest // "")"')
+            read -r apk_url apk_digest <<< "$line" || true
+            if [ -z "$apk_url" ] || [[ ! "$apk_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::upstream's release $tag has no APK with a checksum"; exit 1
+            fi
+          fi
           {
             echo "build=$build"; echo "tag=$tag"; echo "sha=$sha"; echo "ver=$ver"; echo "code=$code"
-            echo "matrix=$(jq -c '[.[] | {name: .name, title: .title}]' variants.json)"
+            echo "matrix=$matrix"; echo "all=$all"; echo "apk_url=$apk_url"; echo "apk_digest=$apk_digest"
           } >> "$GITHUB_OUTPUT"
 
   build:
@@ -126,6 +148,9 @@ jobs:
       CODE: ${{ needs.detect.outputs.code }}
       SASHIMI_VARIANT: ${{ matrix.variant.name }}
       SASHIMI_REPO: ${{ github.repository }}      # filled into the updater patch: where the app looks for updates
+      SASHIMI_VERSION: ${{ needs.detect.outputs.ver }}
+      APK_URL: ${{ needs.detect.outputs.apk_url }}
+      APK_DIGEST: ${{ needs.detect.outputs.apk_digest }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -149,8 +174,9 @@ jobs:
       # app shows "?" for its icons, so the finished APK is also checked for the font (verify_apk.py, patches/_baseline.json).
       - name: Install zsh (the upstream build script needs it), cmake, ninja and the font tool
         run: |
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq zsh cmake ninja-build unzip python3-fonttools
+          retry() { for t in 1 2 3; do "$@" && return 0; [ $t = 3 ] && return 1; echo "::warning::attempt $t failed (often a download server); again in $((t*120)) s"; sleep $((t*120)); done; }
+          retry sudo apt-get update -qq
+          retry sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq zsh cmake ninja-build unzip python3-fonttools
 
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
@@ -159,9 +185,10 @@ jobs:
       - name: Get the upstream source at exactly the commit detect resolved
         run: |
           set -euo pipefail
+          retry() { for t in 1 2 3; do "$@" && return 0; [ $t = 3 ] && return 1; echo "::warning::attempt $t failed (often a download server); again in $((t*120)) s"; sleep $((t*120)); done; }
           git init -q upstream
           git -C upstream remote add origin "https://github.com/$UPSTREAM.git"
-          git -C upstream fetch -q --depth 1 origin "$SHA"
+          retry git -C upstream fetch -q --depth 1 origin "$SHA"
           git -C upstream checkout -q --detach FETCH_HEAD
           test "$(git -C upstream rev-parse HEAD)" = "$SHA"
           git -C upstream log --oneline -1
@@ -175,9 +202,10 @@ jobs:
           CMK=$(grep -oP "cmake \{ path '[^']+'; version '\K[0-9.]+" "$B" | head -1)
           echo "NDK=$NDK compileSdk=$SDK cmake=$CMK"
           if [ -z "$NDK" ] || [ -z "$SDK" ] || [ -z "$CMK" ]; then echo "::error::could not read the NDK, SDK or cmake version from upstream's build.gradle"; exit 1; fi
+          retry() { for t in 1 2 3; do "$@" && return 0; [ $t = 3 ] && return 1; echo "::warning::attempt $t failed (often a download server); again in $((t*120)) s"; sleep $((t*120)); done; }
           SDKM="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
-          "$SDKM" "platforms;android-$SDK" "build-tools;$SDK.0.0" "ndk;$NDK" "cmake;$CMK"
+          retry "$SDKM" "platforms;android-$SDK" "build-tools;$SDK.0.0" "ndk;$NDK" "cmake;$CMK"
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/$NDK" >> "$GITHUB_ENV"
@@ -192,16 +220,55 @@ jobs:
 
       - name: Build the on-device packer stage
         run: |
-          mkdir -p "$RUNNER_TEMP/pw"
+          retry() { for t in 1 2 3; do "$@" && return 0; [ $t = 3 ] && return 1; echo "::warning::attempt $t failed (often a download server); again in $((t*120)) s"; sleep $((t*120)); done; }
           cd upstream
-          zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/pw" all
+          stage() { rm -rf "$RUNNER_TEMP/pw"; mkdir -p "$RUNNER_TEMP/pw"; zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/pw" all; }
+          retry stage
+
+      # The maintainer's release carries shader "prewarm" data for some games (less stutter on a first start). It is not in the source;
+      # upstream's CONTRIBUTING.md says to take it from the signed APK to reproduce a release, and their build then checks every
+      # file against the checksums that ARE in the source (peanuts/prewarm-sha256.tsv). The download is checked first.
+      - name: Look at the official APK (shader prewarm data, and how it gets game data)
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 30 --retry-all-errors -o "$RUNNER_TEMP/official.apk" "$APK_URL"
+          echo "${APK_DIGEST#sha256:}  $RUNNER_TEMP/official.apk" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/seeds"
+          unzip -q -j "$RUNNER_TEMP/official.apk" 'assets/profiles/*.seed' -d "$RUNNER_TEMP/seeds"
+          echo "seed files: $(ls "$RUNNER_TEMP/seeds" | wc -l)"
+          echo "PN_PREWARM_SEEDS=$RUNNER_TEMP/seeds" >> "$GITHUB_ENV"
+          echo "official APK: $(stat -c %s "$RUNNER_TEMP/official.apk") bytes; assets/pack/ inside it:"
+          unzip -l "$RUNNER_TEMP/official.apk" 'assets/pack/*' | tail -n +4
+          # Do what the official release does: if it downloads each game's data when it is set up ("build kits"), ours does too,
+          # and its list of kits is kept to prove ours asks for exactly the same files (verify_apk.py --official-kits).
+          if unzip -l "$RUNNER_TEMP/official.apk" assets/kits/manifest.tsv >/dev/null 2>&1; then
+            unzip -p "$RUNNER_TEMP/official.apk" assets/kits/manifest.tsv > "$RUNNER_TEMP/official-kits.tsv"
+            echo "NX_KITS=remote" >> "$GITHUB_ENV"
+            echo "official release downloads game data (remote kits): $(grep -vc '^#' "$RUNNER_TEMP/official-kits.tsv") games listed"
+          else
+            echo "NX_KITS=bundled" >> "$GITHUB_ENV"
+            echo "official release carries its game data (bundled)"
+          fi
+          rm -f "$RUNNER_TEMP/official.apk"
+
+      - name: Use Google's copy of Maven Central (the main server often answers "Too Many Requests" to build machines)
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cp patcher/tools/gradle-mirror.gradle "$HOME/.gradle/init.d/"
 
       - name: Build the APK
         run: |
+          retry() { for t in 1 2 3; do "$@" && return 0; [ $t = 3 ] && return 1; echo "::warning::attempt $t failed (often a download server); again in $((t*120)) s"; sleep $((t*120)); done; }
           cd upstream/android/app
           chmod +x ./gradlew
-          ./gradlew -PnxPackStage="$RUNNER_TEMP/pw/stage" -PnxApp=peanuts -PnxVersion="$VER" -PnxVersionCode="$CODE" \
-            -PnxAppId="$SASHIMI_APP_ID" -PnxLabel="Sashimi Native" apk
+          # attempts 1 and 3 read Maven Central from Google's copy, attempt 2 from the original server (tools/gradle-mirror.gradle)
+          n=0
+          build() {
+            n=$((n+1)); local direct=""; [ $n = 2 ] && direct=1
+            SASHIMI_NO_MIRROR="$direct" ./gradlew --no-daemon -PnxPackStage="$RUNNER_TEMP/pw/stage" -PnxApp=peanuts -PnxVersion="$VER" -PnxVersionCode="$CODE" \
+              -PnxAppId="$SASHIMI_APP_ID" -PnxLabel="Sashimi Native" -PnxKits="$NX_KITS" apk
+          }
+          retry build
           ls -la out/
 
       - name: Check what is inside the finished APK (and what is not)
@@ -210,8 +277,9 @@ jobs:
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
           apk="$out/SashimiNative-$VER-$SASHIMI_VARIANT.apk"
           cp "$(ls upstream/android/app/out/*.apk | head -1)" "$apk"
-          python3 patcher/tools/verify_apk.py --apk "$apk" --variant "$SASHIMI_VARIANT" \
-            --package "dev.nxnative.android.$SASHIMI_APP_ID" --code "$CODE" --report "$RUNNER_TEMP/report.json"
+          kits=(); [ "$NX_KITS" = remote ] && kits=(--official-kits "$RUNNER_TEMP/official-kits.tsv")
+          python3 patcher/tools/verify_apk.py "${kits[@]}" --apk "$apk" --variant "$SASHIMI_VARIANT" \
+            --package "dev.nxnative.android.$SASHIMI_APP_ID" --code "$CODE" --name "$VER" --report "$RUNNER_TEMP/report.json"
           cp "$RUNNER_TEMP/report.json" "$out/report.json"
           cp "$RUNNER_TEMP/upstream-sha.txt" "$out/upstream-sha.txt"
 
@@ -286,7 +354,7 @@ jobs:
           cp "in/SashimiNative-$VER-$VARIANT.apk" "$apk"
           # what we are about to sign must be our app: right package, the agreed version code, not debuggable
           python3 tools/verify_apk.py --apk "$apk" --variant "$VARIANT" --package "dev.nxnative.android.$SASHIMI_APP_ID" \
-            --code "$CODE" --identity-only --aapt2 "$BT/aapt2"
+            --code "$CODE" --name "$VER" --identity-only --aapt2 "$BT/aapt2"
           test "$(cat in/upstream-sha.txt)" = "$SHA"
           printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/sashimi.jks"
           # the Gradle build signs with a debug key; apksigner replaces that signature with ours
@@ -321,13 +389,14 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write               # create the release
+      issues: write                 # close the "build problem" issue once every variant is there (no upstream code runs here)
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.detect.outputs.tag }}
       VER: ${{ needs.detect.outputs.ver }}
       SHA: ${{ needs.detect.outputs.sha }}
-      MATRIX: ${{ needs.detect.outputs.matrix }}
+      ALL: ${{ needs.detect.outputs.all }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -348,6 +417,7 @@ jobs:
           if [ "$(cat dist/*/cert-sha256.txt | sort -u | wc -l)" != "1" ]; then echo "::error::the variants are not signed with one key"; exit 1; fi
           if [ "$(cat dist/*/upstream-sha.txt | sort -u)" != "$SHA" ]; then echo "::error::the variants were not all built from commit $SHA"; exit 1; fi
           missing=""
+          existing=$(gh release view "$TAG" --json assets,isDraft --jq 'select(.isDraft | not) | .assets[].name' 2>/dev/null || true)
           {
             echo "Peanuts Native **$VER** (upstream release [\`$TAG\`](https://github.com/$UPSTREAM/releases/tag/$TAG), commit \`${SHA:0:12}\`) with Sashimi patches."
             echo
@@ -355,10 +425,12 @@ jobs:
             echo
             echo "| File | Patches (status) |"
             echo "|---|---|"
-            for name in $(echo "$MATRIX" | jq -r '.[].name'); do
+            for name in $(echo "$ALL" | jq -r '.[].name'); do
               f="dist/signed-$name/report.json"
               if [ -f "$f" ]; then
                 echo "| \`SashimiNative-$VER-$name.apk\` | $(jq -r '[.patches[] | select(.patch != "_baseline") | "\(.patch) (\(.status))"] | join(", ")' "$f") |"
+              elif echo "$existing" | grep -qx "SashimiNative-$VER-$name.apk"; then
+                echo "| \`SashimiNative-$VER-$name.apk\` | published by an earlier run |"
               else
                 missing="$missing $name"
                 echo "| ~~\`SashimiNative-$VER-$name.apk\`~~ | **not built** (a patch no longer fits this upstream version; see the issue) |"
@@ -388,12 +460,18 @@ jobs:
             done
             gh api -X PATCH "repos/$GH_REPO/releases/$id" -F draft=false
           fi
-          if [ -n "$missing" ]; then echo "::warning::not built:$missing"; fi
+          if [ -n "$missing" ]; then
+            echo "::warning::not built:$missing"
+          else
+            for n in $(gh issue list --state open --label build-failed --search "\"Build problem for upstream $TAG\" in:title" --json number --jq '.[].number'); do
+              gh issue close "$n" --comment "Every variant of $TAG is published now. Closed automatically."
+            done
+          fi
 
   notify:
     name: Report a failure
     needs: [detect, build, sign, publish]
-    if: ${{ always() && needs.detect.outputs.build == 'true' && (needs.build.result != 'success' || needs.sign.result != 'success' || needs.publish.result != 'success') }}
+    if: ${{ always() && (needs.detect.result == 'failure' || (needs.detect.outputs.build == 'true' && (needs.build.result != 'success' || needs.sign.result != 'success' || needs.publish.result != 'success'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -404,6 +482,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.detect.outputs.tag }}
       RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      DETECT: ${{ needs.detect.result }}
       BUILD: ${{ needs.build.result }}
       SIGN: ${{ needs.sign.result }}
       PUBLISH: ${{ needs.publish.result }}
@@ -411,8 +490,18 @@ jobs:
       - name: Open one issue per upstream tag
         run: |
           set -euo pipefail
-          title="Build problem for upstream $TAG"
           gh label create build-failed --color B60205 --description "the Sashimi build failed" >/dev/null 2>&1 || true
+          if [ "$DETECT" = "failure" ]; then
+            title="Sashimi could not check for a new release"
+            n=$(gh issue list --state open --label build-failed --search "\"$title\" in:title" --json number --jq 'length')
+            if [ "$n" = "0" ]; then
+              gh issue create --label build-failed --title "$title" --body "The workflow stopped before it could decide whether there is anything to build, so new releases are NOT being built. Typical causes: upstream named a release in a new way, or GitHub's API refused. The log of this run says which.
+
+          Run: $RUN"
+            fi
+            exit 0
+          fi
+          title="Build problem for upstream $TAG"
           n=$(gh issue list --state open --label build-failed --search "\"$title\" in:title" --json number --jq 'length')
           if [ "$n" = "0" ]; then
             gh issue create --label build-failed --title "$title" --body "At least one variant did not get built or published (build: $BUILD, sign: $SIGN, publish: $PUBLISH).
@@ -421,5 +510,5 @@ jobs:
 
           Run: $RUN
 
-          What happens next: if NOTHING was published for this version, closing this issue lets the schedule try again. If some variants were published, the schedule treats the version as done: fix the patch, then run the workflow by hand with **force** to build again (files of the same names are replaced)."
+          What happens next: once the cause is fixed (or if it was only a download server having a bad moment), **close this issue**. The next scheduled run then builds whatever is still missing for this version. Running the workflow by hand with **force** rebuilds every variant."
           fi

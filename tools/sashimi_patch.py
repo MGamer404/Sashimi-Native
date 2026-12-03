@@ -8,15 +8,23 @@ A patch is a folder  patches/<id>/patch.json  with these parts (all optional exc
   skip_if   : [{"file", "regex"}]  When EVERY entry matches, upstream already has the feature:
               the whole patch is skipped (status "upstream-has-it"). List one entry per place the feature
               touches, so a half-done upstream feature does not count as done.
-  assumes   : [{"file", "regex", "why"}]  Code the patch does NOT edit but depends on. Each regex must
-              match, or the patch fails with "ASSUMPTION BROKEN: <why>". This is what catches the
+  assumes   : [{"file", "regex", "why"}] or [{"file", "java_pattern", "must_match", "why"}]
+              Code the patch does NOT edit but depends on. Each regex must match (or the app's own Java
+              Pattern must still accept every example), or the patch fails with "ASSUMPTION BROKEN: <why>". This is what catches the
               silent kind of breakage: the build would still compile, but the feature would not work.
   scan      : [{"glob", "regex", "count", "why"}]  The regex must occur exactly `count` times over all files
               matching the glob. A different number means upstream added (or removed) another copy of
-              what the patch edits, so the patch may no longer be complete.
+              what the patch edits, so the patch may no longer be complete. In .java files comments are
+              not counted.
   add_files : [{"from": file in the patch folder, "to": path in the source}]  A new file. Identical file
               already there: "already-applied". A DIFFERENT file with that name: failure.
-  edits     : [{"file", "find", "replace"}]  `find` is an exact snippet (not a line number) that must
+  absent_before : [{"file", "regex", "why"}]  Must NOT match upstream's original file. It means upstream built PART of the
+              feature itself (skip_if says it did not build all of it), so editing on top could duplicate or clash.
+  edits     : two kinds.
+              {"file", "regex", "replace", "done_if", "expect"}  preferred: targets just the spot that matters, so
+              upstream can change the rest of the line freely. `expect` is the number of matches (default 1) or "1+"
+              (change every match). `replace` may use \\1 groups. `done_if` matches when the change is already there.
+              {"file", "find", "replace"}  `find` is an exact snippet (not a line number) that must
               occur exactly once. If the replacement is already there, the edit is "already-applied".
   verify    : checks on the finished APK, read by tools/verify_apk.py.
   jvm_tests : Java tests run on the patched source, by tools/run_jvm_tests.py (CI only).
@@ -73,15 +81,64 @@ def norm(p):
     return posixpath.normpath(p.replace("\\", "/"))
 
 
-def expand(s):
+def expand(s, as_regex=False):
     """{{env:NAME}} becomes the environment variable NAME (a repository name or an app id lives in ONE place,
     the workflow). A missing variable stops the run."""
     def sub(m):
         v = os.environ.get(m.group(1), "")
         if not v:
             die(f"patch text needs the environment variable {m.group(1)}, which is not set")
-        return v
+        return re.escape(v) if as_regex else v
     return re.sub(r"\{\{env:([A-Za-z0-9_]+)\}\}", sub, s)
+
+
+# a Java string, a char literal, a // comment or a /* */ comment (literals are matched first so "https://x" is not a comment)
+JAVA_TOKEN = re.compile(r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|//[^\n]*|/\*.*?\*/""", re.S)
+
+
+def without_comments(text):
+    """Java source with // and /* */ comments blanked (strings are kept): a reworded comment upstream must not stop a build."""
+    return JAVA_TOKEN.sub(lambda m: m.group(1) or " ", text)
+
+
+CODE_SUFFIXES = {".java", ".c", ".h", ".gradle"}
+
+
+def code_view(rel, text):
+    """The text with comments turned into spaces, same length and same lines, so a pattern found here sits at the same
+    place in the real file. A comment upstream writes about our spot can then neither be edited nor counted."""
+    if PurePosixPath(rel).suffix not in CODE_SUFFIXES:
+        return text
+    return JAVA_TOKEN.sub(lambda m: m.group(1) if m.group(1) else re.sub(r"[^\n]", " ", m.group(0)), text)
+
+
+def edit_state(rel, edit, text, done_if):
+    """For a regex edit: (how many spots still to change, whether the change is already there)"""
+    view = code_view(rel, text)
+    n = len(re.findall(edit["regex"], view, RX))
+    done = bool(re.search(done_if, view, RX))
+    if edit.get("expect", 1) == "1+":
+        done = done and n == 0      # done only when no unchanged spot is left
+    return n, done
+
+
+def regex_replace(rel, rx, template, text):
+    """re.sub, but spots are found in the code view and the \\1 groups are taken from the real text."""
+    out, last = [], 0
+    for m in re.finditer(rx, code_view(rel, text), RX):
+        out.append(text[last:m.start()])
+        out.append(re.sub(r"\\(\d)", lambda g: text[m.start(int(g.group(1))):m.end(int(g.group(1)))], template))
+        last = m.end()
+    out.append(text[last:])
+    return "".join(out)
+
+
+def java_pattern(text, name):
+    """The regex of `Pattern <name> = Pattern.compile("...")` in Java source, as Python reads it, or None."""
+    m = re.search(r'Pattern\s+' + re.escape(name) + r'\s*=\s*Pattern\.compile\(\s*"((?:\\.|[^"\\])*)"\s*\)', without_comments(text))
+    if not m:
+        return None
+    return re.sub(r"\\(.)", r"\1", m.group(1))   # undo the Java string escapes (\\d -> \d)
 
 
 def read(path):
@@ -120,14 +177,23 @@ def lint():
         if not p.get("edits") and not p.get("add_files"):
             problems.append(f"{pid}: no edits and no add_files")
         for i, e in enumerate(p.get("edits", []), 1):
-            if not all(k in e for k in ("file", "find", "replace")):
-                problems.append(f"{pid}: edit {i} needs file, find and replace")
+            need = ("file", "regex", "replace", "done_if") if "regex" in e else ("file", "find", "replace")
+            if not all(k in e for k in need):
+                problems.append(f"{pid}: edit {i} needs {', '.join(need)}")
                 continue
             if not safe_rel(e["file"]):
                 problems.append(f"{pid}: edit {i}: unsafe path '{e['file']}'")
-            if len(e["find"]) < MIN_ANCHOR:
+            anchor = e.get("regex", e.get("find"))
+            if len(anchor) < MIN_ANCHOR:
                 problems.append(f"{pid}: edit {i} anchor is shorter than {MIN_ANCHOR} characters")
-            if e["find"] == e["replace"]:
+            if "regex" in e:
+                try:
+                    re.compile(e["regex"]), re.compile(re.sub(r"\{\{env:\w+\}\}", "x", e["done_if"]))
+                except re.error as err:
+                    problems.append(f"{pid}: edit {i} has a bad regex: {err}")
+                if not (e.get("expect", 1) == "1+" or isinstance(e.get("expect", 1), int)):
+                    problems.append(f"{pid}: edit {i}: expect must be a number or \"1+\"")
+            elif e["find"] == e["replace"]:
                 problems.append(f"{pid}: edit {i} changes nothing")
             owner.setdefault(norm(e["file"]), set()).add(pid)
         for i, f in enumerate(p.get("add_files", []), 1):
@@ -137,8 +203,12 @@ def lint():
             if not (ROOT / "patches" / pid / f["from"]).is_file():
                 problems.append(f"{pid}: add_files {i}: '{f.get('from')}' is not in the patch folder")
             owner.setdefault(norm(f["to"]), set()).add(pid)
-        for key in ("assumes", "scan", "skip_if"):
+        for key in ("assumes", "scan", "skip_if", "absent_before"):
             for i, c in enumerate(p.get(key, []), 1):
+                if key == "assumes" and "java_pattern" in c:
+                    if not c.get("must_match") or not c.get("why") or not safe_rel(c.get("file")):
+                        problems.append(f"{pid}: assumes {i} needs file, java_pattern, must_match and why")
+                    continue
                 try:
                     re.compile(c["regex"])
                 except (re.error, KeyError) as e:
@@ -209,6 +279,14 @@ class Run:
         ok = True
         for c in patch.get("assumes", []):
             t = self.original(c["file"])
+            if "java_pattern" in c:
+                # behaviour, not wording: the app's own regex must still accept these examples
+                rx = None if t is None else java_pattern(t, c["java_pattern"])
+                bad = c["must_match"] if rx is None else [x for x in c["must_match"] if not re.fullmatch(rx, x)]
+                if bad:
+                    self.fail(entry, pid, f"ASSUMPTION BROKEN: {c['why']}  ({c['file']}: Pattern {c['java_pattern']} " + ("was not found" if rx is None else f"no longer accepts {bad}") + ")")
+                    ok = False
+                continue
             if t is None or not re.search(c["regex"], t, RX):
                 self.fail(entry, pid, f"ASSUMPTION BROKEN: {c['why']}  (looked in {c['file']} for /{c['regex'][:90]}/)")
                 ok = False
@@ -219,6 +297,8 @@ class Run:
                 if f.is_file():
                     t = self.original(f.relative_to(self.src).as_posix())
                     if t is not None:
+                        if f.suffix == ".java":
+                            t = without_comments(t)
                         n += len(re.findall(c["regex"], t, RX))
             if n != c["count"]:
                 self.fail(entry, pid, f"UPSTREAM CODE CHANGED: {c['why']}  (expected {c['count']} of /{c['regex'][:80]}/ in {c['glob']}, found {n})")
@@ -236,7 +316,12 @@ class Run:
             return False
         for e in edits:
             t = self.original(e["file"])
-            if t is None or not self._is_done(expand(e["find"]), expand(e["replace"]), t):
+            if t is None:
+                return False
+            if "regex" in e:
+                if not edit_state(e["file"], e, t, expand(e["done_if"], as_regex=True))[1]:
+                    return False
+            elif not self._is_done(expand(e["find"]), expand(e["replace"]), t):
                 return False
         for f in files:
             body = expand((ROOT / "patches" / patch["id"] / f["from"]).read_bytes().decode("utf-8"))
@@ -255,10 +340,16 @@ class Run:
             return
 
         skip = patch.get("skip_if", [])
-        if skip and all((self.original(s["file"]) is not None and re.search(s["regex"], self.original(s["file"]), RX)) for s in skip):
+        if skip and all((self.original(s["file"]) is not None and re.search(s["regex"], code_view(s["file"], self.original(s["file"])), RX)) for s in skip):
             entry["status"] = "upstream-has-it"
             self.say(pid, "upstream already has this feature: patch skipped")
             return
+
+        for c in patch.get("absent_before", []):
+            t = self.original(c["file"])
+            if t is not None and re.search(c["regex"], code_view(c["file"], t), RX):
+                self.fail(entry, pid, f"UPSTREAM ADDED PART OF THIS: {c['why']}  ({c['file']})")
+                return
 
         if not self.checks(patch, entry):
             return   # the edits would be built on ground that moved: do not even try
@@ -269,7 +360,9 @@ class Run:
             return staged[rel] if rel in staged else self.get(rel)
 
         for i, e in enumerate(patch.get("edits", []), 1):
-            f, find, rep = e["file"], expand(e["find"]), expand(e["replace"])
+            f, rep = e["file"], expand(e["replace"])
+            rx = e.get("regex")
+            find = rx if rx else expand(e["find"])
             self.check_path(f)
             tag = f"edit {i} ({f})"
             t = cur(f)
@@ -277,11 +370,18 @@ class Run:
                 entry["edits"].append({"n": i, "file": f, "result": "file-missing"})
                 self.fail(entry, pid, f"{tag}: file not found")
                 continue
-            n = t.count(find)
-            if self._is_done(find, rep, t):
+            if rx:
+                expect = e.get("expect", 1)
+                n, done = edit_state(f, e, t, expand(e["done_if"], as_regex=True))
+                fits = n >= 1 if expect == "1+" else n == expect
+            else:
+                n = t.count(find)
+                done = self._is_done(find, rep, t)
+                fits = n == 1
+            if done:
                 res = "already-applied"
-            elif n == 1:
-                staged[f] = t.replace(find, rep, 1)
+            elif fits:
+                staged[f] = regex_replace(f, rx, rep, t) if rx else t.replace(find, rep, 1)
                 res = "applied"
             elif n == 0:
                 res = "anchor-not-found"

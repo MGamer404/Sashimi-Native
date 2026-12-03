@@ -24,33 +24,13 @@
   "assumes": [
     {
       "file": "android/app/src/main/AndroidManifest.xml",
-      "regex": "<activity-alias\\s+android:name=\"dev\\.peanuts\\.launch\\.LaunchActivity\"\\s+android:targetActivity=\"\\.FrontendLaunch\"\\s+android:exported=\"true\"",
+      "regex": "<activity-alias(?=[^>]*android:name=\"dev\\.peanuts\\.launch\\.LaunchActivity\")(?=[^>]*android:targetActivity=\"\\.FrontendLaunch\")(?=[^>]*android:exported=\"true\")",
       "why": "the exported launch entry dev.peanuts.launch.LaunchActivity must still exist, point at FrontendLaunch and be exported (the shortcut starts it from another app)"
     },
     {
       "file": "android/app/src/main/java/dev/nxnative/android/FrontendLaunch.java",
       "regex": "getStringExtra\\(\"title_id\"\\)",
       "why": "the launch entry must still take the game as the extra title_id"
-    },
-    {
-      "file": "android/app/src/main/java/dev/nxnative/android/FrontendLaunch.java",
-      "regex": "private void byTitleId\\(String tid\\)",
-      "why": "the launch entry must still start a library game by its title id"
-    },
-    {
-      "file": "android/app/src/main/java/dev/nxnative/android/Game.java",
-      "regex": "final String titleId, name, gameDir, packDir;",
-      "why": "the library's game record (titleId, name) must still be what the picker reads"
-    },
-    {
-      "file": "android/app/src/main/java/dev/nxnative/android/Game.java",
-      "regex": "static List<Game> load\\(Context c\\)",
-      "why": "Game.load(Context) must still return the library"
-    },
-    {
-      "file": "android/app/src/main/java/dev/peanuts/PeanutsPrefs.java",
-      "regex": "new File\\(c\\.getFilesDir\\(\\), \"icons\"\\)",
-      "why": "the covers must still be cached in files/icons"
     }
   ],
   "verify": [

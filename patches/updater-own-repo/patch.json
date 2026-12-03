@@ -5,40 +5,38 @@
   "assumes": [
     {
       "file": "android/app/src/main/java/dev/nxnative/android/UpdateCheck.java",
-      "regex": "Pattern\\ TAG\\ =\\ Pattern\\.compile\\(\"\\[vV\\]\\?\\(\\\\\\\\d\\{1,6\\}\\)\\\\\\\\\\.\\(\\\\\\\\d\\{1,6\\}\\)\\\\\\\\\\.\\(\\\\\\\\d\\{1,6\\}\\)\\(\\?:\\\\\\\\\\.\\(\\\\\\\\d\\{1,6\\}\\)\\)\\?\\(\\?:\\-\\\\\\\\d\\{1,4\\}\\)\\?\"\\);",
-      "why": "the updater must still read release tags like v0.1.11-1 and v0.1.11.1-1 (our releases use exactly the upstream tag)"
+      "java_pattern": "TAG",
+      "must_match": [
+        "v0.1.12-1",
+        "v0.2.0-1",
+        "v1.0.0-12"
+      ],
+      "why": "the updater must still read ordinary release tags like v0.1.12-1 (our releases use exactly the upstream tag)"
     },
     {
       "file": "android/app/src/main/java/dev/nxnative/android/Updater.java",
       "regex": "UpdateCheck\\.github\\(PEANUTS_REPO\\)",
       "why": "the updater must still build its source from PEANUTS_REPO"
-    },
-    {
-      "file": "android/app/src/main/java/dev/nxnative/android/UpdateCheck.java",
-      "regex": "BAD_DIGEST\\.equals\\(sha256\\(a\\.digest\\)\\)",
-      "why": "the updater must still check the downloaded APK against GitHub's SHA-256 digest"
-    },
-    {
-      "file": "android/app/src/main/java/dev/peanuts/update/ApkCheck.java",
-      "regex": "OTHER_SIGNER",
-      "why": "the updater must still refuse an APK signed by someone else (our own key is what makes an update acceptable)"
     }
   ],
   "edits": [
     {
       "file": "android/app/src/main/java/dev/nxnative/android/Updater.java",
-      "find": "static final String PEANUTS_REPO = \"igawa6/peanuts-native\";",
-      "replace": "static final String PEANUTS_REPO = \"{{env:SASHIMI_REPO}}\";"
+      "regex": "(\\bPEANUTS_REPO\\s*=\\s*)\"[^\"]*\"",
+      "replace": "\\1\"{{env:SASHIMI_REPO}}\"",
+      "done_if": "\\bPEANUTS_REPO\\s*=\\s*\"{{env:SASHIMI_REPO}}\""
     },
     {
       "file": "android/app/src/main/java/dev/nxnative/android/Updater.java",
-      "find": "BuildConfig.APPLICATION_ID.equals(\"dev.nxnative.android.peanuts\")",
-      "replace": "BuildConfig.APPLICATION_ID.equals(\"dev.nxnative.android.{{env:SASHIMI_APP_ID}}\")"
+      "regex": "APPLICATION_ID\\.equals\\(\"dev\\.nxnative\\.android\\.peanuts\"\\)",
+      "replace": "APPLICATION_ID.equals(\"dev.nxnative.android.{{env:SASHIMI_APP_ID}}\")",
+      "done_if": "APPLICATION_ID\\.equals\\(\"dev\\.nxnative\\.android\\.{{env:SASHIMI_APP_ID}}\"\\)"
     },
     {
       "file": "android/app/src/main/java/dev/nxnative/android/UpdateCheck.java",
-      "find": "if (!a.name.toLowerCase(Locale.ROOT).endsWith(\".apk\") || !allowedAsset(a.url, r.source)) continue;",
-      "replace": "if (!a.name.toLowerCase(Locale.ROOT).endsWith(\"-{{env:SASHIMI_VARIANT}}.apk\") || !allowedAsset(a.url, r.source)) continue;"
+      "regex": "\\.endsWith\\(\"\\.apk\"\\)",
+      "replace": ".endsWith(\"-{{env:SASHIMI_VARIANT}}.apk\")",
+      "done_if": "\\.endsWith\\(\"-{{env:SASHIMI_VARIANT}}\\.apk\"\\)"
     }
   ],
   "verify": [

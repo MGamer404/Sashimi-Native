@@ -19,7 +19,7 @@ NEWFILE = J + "SashimiShortcutPicker.java"
 FPS_FILES = [J + "FrameRateCaps.java", J + "Prefs.java", J + "Recommend.java"]
 UPD_FILES = [J + "Updater.java", J + "UpdateCheck.java"]
 PICK_FILES = ["android/app/src/main/AndroidManifest.xml"]
-NODBG_FILES = ["android/app/build.gradle"]   # the not-debuggable patch is in every variant
+NODBG_FILES = ["android/app/build.gradle"]   # the like-the-release patch is in every variant
 VARIANTS = {"standard": FPS_FILES + UPD_FILES + NODBG_FILES + PICK_FILES, "fps-only": FPS_FILES + UPD_FILES + NODBG_FILES, "shortcut-picker-only": UPD_FILES + NODBG_FILES + PICK_FILES}
 fails = []
 
@@ -134,7 +134,7 @@ def main():
 
     # ---- 6. a broken patch stops ONLY the variants that contain it
     # 6a. upstream changed an fps anchor
-    d = fresh(up); edit(d, J + "Prefs.java", "PACE_CAPS = {0, 45, 40, 30, 20};", "PACE_CAPS = {0, 45, 40, 30, 20, 15};")
+    d = fresh(up); edit(d, J + "Prefs.java", "v >= 45 ? 45 :", "v >= 45 ? 46 :")
     b = snap(d)
     rs = {v: run(fresh_from(d), v) for v in VARIANTS}
     check("fps anchor changed: standard and fps-only stop (exit 2)", rs["standard"].returncode == 2 and rs["fps-only"].returncode == 2)
@@ -165,7 +165,7 @@ def main():
     # 6e. upstream changed the tag format the updater understands: every variant has the updater, so all stop
     d = fresh(up); edit(d, J + "UpdateCheck.java", '(?:-\\\\d{1,4})?', '(?:\\\\.\\\\d{1,4})?')
     rs = {v: run(fresh_from(d), v) for v in VARIANTS}
-    check("tag format changed: every variant stops", all(r.returncode == 2 for r in rs.values()) and "v0.1.11-1" in rs["standard"].stdout)
+    check("tag format changed: every variant stops", all(r.returncode == 2 for r in rs.values()) and "v0.1.12-1" in rs["standard"].stdout)
 
     # 6f. the build itself changed
     d = fresh(up); edit(d, "android/app/build.gradle", "providers.gradleProperty('nxVersionCode')", "providers.gradleProperty('nxOtherCode')")
@@ -184,7 +184,7 @@ def main():
     edit(d, J + "FrameRateCaps.java", "{GAME_OWNED, 120, 90, 0, 55, 50, 45, 40, 30, 20}; }", "{GAME_OWNED, 120, 90, 0, 55, 50, 40, 30, 20}; }")   # ... but not in OUR exact form
     fp = {k: v for k, v in snap(d).items() if k in FPS_FILES}
     r = run(d, "standard")
-    check("upstream has 50/55 everywhere: fps patch skipped, rest applied", r.returncode == 0 and "upstream already has" in r.stdout and all(snap(d)[k] == fp[k] for k in FPS_FILES) and NEWFILE in snap(d), r.stdout)
+    check("upstream has 50/55 everywhere: fps patch skipped, rest applied", r.returncode == 0 and ("upstream already has" in r.stdout or "[fps-limits-50-55] already applied" in r.stdout) and all(snap(d)[k] == fp[k] for k in FPS_FILES) and NEWFILE in snap(d), r.stdout)
     d = fresh(up); edit(d, "android/app/src/main/AndroidManifest.xml", "</application>", '<activity android:name=".X"><intent-filter><action android:name="android.intent.action.CREATE_SHORTCUT"/></intent-filter></activity></application>')
     r = run(d, "standard")
     check("upstream has a create-shortcut screen: picker skipped, rest applied", r.returncode == 0 and NEWFILE not in snap(d) and b"SashimiShortcutPicker" not in snap(d)["android/app/src/main/AndroidManifest.xml"], r.stdout)
@@ -259,17 +259,79 @@ def main():
     check("a tag that would overflow its slot is refused", all(vc(t).returncode == 2 for t in ["v0.1.100-1", "v0.1.10-100", "v0.1.11.100-1", "v21.0.0-1", "junk", "v0.1.11"]))
     check("highest published code", vc("--max", "v0.1.9-1", "v0.1.11-1", "not-a-tag").stdout.strip() == "1110001" and vc("--max", "nope").stdout.strip() == "0")
 
-    # ---- 15. the fixed pieces: not debuggable in every variant, and upstream already doing it is fine
+    # ---- 14b. the safety checks ignore comments and wording, but still see real changes
+    d = fresh(up); p = d / (J + "Prefs.java"); p.write_bytes(p.read_bytes() + b"\n// a comment that mentions PACE_CAPS and paceOf( and {45, 40, 30, 20}\n/* fpsLimitSet( FrameRateCaps.menu() */\n")
+    r = run(d, "standard")
+    check("a new upstream comment does not stop anything", r.returncode == 0, r.stdout)
+    d = fresh(up); (d / "android/app/src/jvmtest/java/X.java").parent.mkdir(parents=True, exist_ok=True)
+    (d / "android/app/src/jvmtest/java/X.java").write_text("class X { Object a = FrameRateCaps.menu(); }\n", encoding="utf-8")
+    check("a new upstream test file does not stop anything", run(d, "standard").returncode == 0)
+    d = fresh(up); p = d / (J + "Prefs.java"); p.write_bytes(p.read_bytes() + b"\nclass Y { int[] z = PACE_CAPS; int[] m = FrameRateCaps.menu(); int r = paceOf(1); }\n")
+    check("new upstream code that only USES the lists does not stop anything (it gets 50 and 55 by itself)", run(d, "standard").returncode == 0)
+    d = fresh(up); p = d / (J + "Prefs.java"); p.write_bytes(p.read_bytes() + b"\nclass Y { static final int[] OTHER = {0, 45, 40, 30, 20}; }\n")
+    r = run(d, "fps-only")
+    check("a new HAND-WRITTEN list stops the fps variants (it would lack 50 and 55)", r.returncode == 2 and "UPSTREAM CODE CHANGED" in r.stdout, r.stdout)
+    d = fresh(up); edit(d, J + "UpdateCheck.java", "(?:-\\\\d{1,4})?", "(?:-\\\\d{1,6})?")
+    check("the tag pattern reworded but still reading our tags: nothing stops", run(d, "standard").returncode == 0)
+
+    # ---- 15. every variant behaves like the official release (not debuggable, no open remote control, no -dev), and upstream doing part of it is fine
     for v in VARIANTS:
-        gr = snap_one(results[v], "android/app/build.gradle")
-        check(f"{v}: built not debuggable", b"debuggable false" in gr and b"debuggable !(nxLive || nxRelease)" not in gr)
+        gr = results[v]["android/app/build.gradle"]
+        check(f"{v}: built like the release", b"debuggable false" in gr and b"'NX_RELEASE', \"true\"" in gr and b"(nxRelease ? '' : '-dev')" not in gr and b"debuggable !(nxLive || nxRelease)" not in gr)
     d = fresh(up); edit(d, "android/app/build.gradle", "debuggable !(nxLive || nxRelease)", "debuggable false")
     r = run(d, "standard")
-    check("upstream is already not debuggable: nothing to do, rest applied", r.returncode == 0 and "[not-debuggable] already applied" in r.stdout and NEWFILE in snap(d), r.stdout)
+    gr = (d / "android/app/build.gradle").read_bytes()
+    check("upstream already turned debuggable off: the OTHER release settings are still applied", r.returncode == 0 and b"'NX_RELEASE', \"true\"" in gr and NEWFILE in snap(d), r.stdout)
+    d = fresh(up); edit(d, J + "Prefs.java", "AdbControl.allowed(BuildConfig.NX_PLAY || BuildConfig.NX_RELEASE,", "AdbControl.allowed(BuildConfig.NX_PLAY,")
+    rs = {v: run(fresh_from(d), v) for v in VARIANTS}
+    check("remote-control gate changed upstream: every variant stops", all(x.returncode == 2 for x in rs.values()) and "remote control" in rs["standard"].stdout)
+    d = fresh(up); edit(d, "android/app/build.gradle", "environmentVariable('PN_PREWARM_SEEDS')", "environmentVariable('OTHER')")
+    check("the way to pass the shader data changed: every variant stops", all(run(fresh_from(d), v).returncode == 2 for v in VARIANTS))
+
+    # ---- 17. likely FUTURE upstream changes must patch cleanly (each is a change that does not affect what our patches mean)
+    M = "android/app/src/main/AndroidManifest.xml"
+    G = "android/app/build.gradle"
+    FR, PR, RC, UC, UD = FPS_FILES[0], FPS_FILES[1], FPS_FILES[2], UPD_FILES[1], UPD_FILES[0]
+
+    def future(name, changes, expect):
+        d = fresh(up)
+        for rel, old, new in changes:
+            p = d / rel; b = p.read_bytes()
+            assert old.encode() in b, f"test setup ({name}): {old!r} not in {rel}"
+            p.write_bytes(b.replace(old.encode(), new.encode()))
+        r = run(d, "standard")
+        out = {k: v.decode("utf-8", "replace") for k, v in snap(d).items()}
+        ok = r.returncode == 0 and expect(out)
+        check(f"future change patches cleanly: {name}", ok, r.stdout[-900:])
+
+    future("upstream adds a 144 fps choice", [(FR, "GAME_OWNED, 120, 90,", "GAME_OWNED, 144, 120, 90,")],
+           lambda o: "{GAME_OWNED, 144, 120, 90, 0, 55, 50, 45, 40, 30, 20}" in o[FR])
+    future("upstream adds values to the stored lists", [(PR, "PACE_CAPS = {0, 45, 40, 30, 20};", "PACE_CAPS = {0, 45, 40, 30, 20, 15};"), (RC, '"30", "20"};', '"30", "20", "15"};')],
+           lambda o: "{0, 45, 40, 30, 20, 15, 55, 50}" in o[PR] and '"20", "15", "55", "50"}' in o[RC])
+    future("upstream reformats a list", [(FR, "return new int[] {GAME_OWNED, 0, 45, 40, 30, 20};", "return new int[] {GAME_OWNED,0,45,40,30,20 };")],
+           lambda o: "GAME_OWNED,0,55, 50, 45, 40, 30, 20}" in o[FR])
+    future("upstream writes a comment about our spots", [(PR, "static final int[] PACE_CAPS", "// was: PACE_CAPS = {0, 45}; v >= 45 ? 45 : 50 55\n    static final int[] PACE_CAPS")],
+           lambda o: "{0, 45, 40, 30, 20, 55, 50}" in o[PR] and "// was: PACE_CAPS = {0, 45}; v >= 45 ? 45 : 50 55" in o[PR])
+    future("upstream renames its repository", [(UD, '"igawa6/peanuts-native"', '"someone-else/peanuts"')],
+           lambda o: 'PEANUTS_REPO = "Someone/Sashimi-Test";' in o[UD])
+    future("upstream rewrites the line that picks the APK", [(UC, 'if (!a.name.toLowerCase(Locale.ROOT).endsWith(".apk") || !allowedAsset(a.url, r.source)) continue;', 'String n = a.name.toLowerCase(Locale.ROOT);\n            if (!n.endsWith(".apk") || n.contains("debug") || !allowedAsset(a.url, r.source)) continue;')],
+           lambda o: 'n.endsWith("-standard.apk") || n.contains("debug")' in o[UC])
+    future("upstream changes when it is debuggable", [(G, "debuggable !(nxLive || nxRelease)", "debuggable !(nxLive || nxRelease || nxNightly)")],
+           lambda o: "debuggable false" in o[G])
+    future("upstream reorders the launch entry's attributes", [(M, 'android:targetActivity=".FrontendLaunch"\n            android:exported="true" />\n        <!-- A .nup', 'android:exported="true"\n            android:targetActivity=".FrontendLaunch" />\n        <!-- A .nup')],
+           lambda o: "SashimiShortcutPicker" in o[M])
+    future("upstream renames parameters in the host's limiter", [("dm/host/hle_fpslock.c", "void nxhost_fps_limit_set(int fps) { atomic_store(&g_fps_limit, fps > 0 ? fps : 0);", "void nxhost_fps_limit_set(int hz) { atomic_store(&g_fps_limit, hz > 0 ? hz : 0);")],
+           lambda o: "55, 50, 45" in o[FR])
+    future("upstream changes its settings pickers' code around the menu", [(J + "GameSettings.java", "int[] choices = FrameRateCaps.menu(), allowed = Prefs.paceCaps(g.titleId);", "int[] choices = FrameRateCaps.menu();\n            int[] allowed = Prefs.paceCaps(g.titleId);")],
+           lambda o: "55, 50, 45" in o[FR])
 
     # ---- 16. the APK checker reads real values from apkanalyzer's listing (sample taken from a real built APK), not line numbers
     sys.path.insert(0, str(ROOT / "tools"))
-    from verify_apk import smali_values
+    from verify_apk import compare_kits, smali_values
+    off = "# build kits\tformat 1\tapp 0.1.11\tcommit aaa\n0100\t1.0.0\tkit-0100-abc.zip\t5\t11\n0200\t1.0.0\tkit-0200-def.zip\t6\t22\n"
+    check("kit lists naming the same files match (the commit line may differ)", compare_kits(off.replace("aaa", "bbb"), off) == [])
+    check("a kit our app would ask for that the official does not have is caught", len(compare_kits(off.replace("kit-0200-def.zip", "kit-0200-zzz.zip"), off)) == 1)
+    check("a missing game, or an unreadable official list, is caught", len(compare_kits(off.split("0200")[0], off)) == 1 and compare_kits(off, "") != [])
     menu = """.method static menu()[I
     .registers 1
     .line 55

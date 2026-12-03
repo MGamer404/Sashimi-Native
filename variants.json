@@ -4,7 +4,7 @@
     "title": "Sashimi Native (standard: all changes)",
     "patches": [
       "updater-own-repo",
-      "not-debuggable",
+      "like-the-release",
       "fps-limits-50-55",
       "frontend-shortcut-picker"
     ]
@@ -14,7 +14,7 @@
     "title": "Sashimi Native (50/55 fps only)",
     "patches": [
       "updater-own-repo",
-      "not-debuggable",
+      "like-the-release",
       "fps-limits-50-55"
     ]
   },
@@ -23,7 +23,7 @@
     "title": "Sashimi Native (shortcut picker only)",
     "patches": [
       "updater-own-repo",
-      "not-debuggable",
+      "like-the-release",
       "frontend-shortcut-picker"
     ]
   }

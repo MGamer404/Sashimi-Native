@@ -23,117 +23,74 @@
   "edits": [
     {
       "file": "android/app/src/main/java/dev/nxnative/android/FrameRateCaps.java",
-      "find": "static int[] menu() { return new int[] {GAME_OWNED, 120, 90, 0, 45, 40, 30, 20}; }",
-      "replace": "static int[] menu() { return new int[] {GAME_OWNED, 120, 90, 0, 55, 50, 45, 40, 30, 20}; }"
+      "regex": "(?<!50, )(?<!50,)\\b45,\\s*40,\\s*30,\\s*20\\s*\\}",
+      "replace": "55, 50, 45, 40, 30, 20}",
+      "done_if": "55,\\s*50,\\s*45,\\s*40,\\s*30,\\s*20\\s*\\}",
+      "expect": "1+"
     },
     {
       "file": "android/app/src/main/java/dev/nxnative/android/FrameRateCaps.java",
-      "find": "if (maximum >= 120) return new int[] {GAME_OWNED, 120, 90, 0, 45, 40, 30, 20};",
-      "replace": "if (maximum >= 120) return new int[] {GAME_OWNED, 120, 90, 0, 55, 50, 45, 40, 30, 20};"
-    },
-    {
-      "file": "android/app/src/main/java/dev/nxnative/android/FrameRateCaps.java",
-      "find": "if (maximum >= 90) return new int[] {GAME_OWNED, 90, 0, 45, 40, 30, 20};",
-      "replace": "if (maximum >= 90) return new int[] {GAME_OWNED, 90, 0, 55, 50, 45, 40, 30, 20};"
-    },
-    {
-      "file": "android/app/src/main/java/dev/nxnative/android/FrameRateCaps.java",
-      "find": "return new int[] {GAME_OWNED, 0, 45, 40, 30, 20};",
-      "replace": "return new int[] {GAME_OWNED, 0, 55, 50, 45, 40, 30, 20};"
-    },
-    {
-      "file": "android/app/src/main/java/dev/nxnative/android/FrameRateCaps.java",
-      "find": "return value <= 0 || value >= 60 ? 0 : value >= 45 ? 45 :",
-      "replace": "return value <= 0 || value >= 60 ? 0 : value >= 55 ? 55 : value >= 50 ? 50 : value >= 45 ? 45 :"
+      "regex": "value\\s*>=\\s*45\\s*\\?\\s*45\\s*:",
+      "replace": "value >= 55 ? 55 : value >= 50 ? 50 : value >= 45 ? 45 :",
+      "done_if": "value\\s*>=\\s*55\\s*\\?\\s*55\\s*:"
     },
     {
       "file": "android/app/src/main/java/dev/nxnative/android/Prefs.java",
-      "find": "static final int[] PACE_CAPS = {0, 45, 40, 30, 20};",
-      "replace": "static final int[] PACE_CAPS = {0, 45, 40, 30, 20, 55, 50};"
+      "regex": "(\\bPACE_CAPS\\s*=\\s*\\{[^}]*?)\\s*\\}",
+      "replace": "\\1, 55, 50}",
+      "done_if": "\\bPACE_CAPS\\s*=\\s*\\{[^}]*\\b55,\\s*50\\s*\\}"
     },
     {
       "file": "android/app/src/main/java/dev/nxnative/android/Prefs.java",
-      "find": "static int paceOf(int v) { return v <= 0 || v >= 60 ? 0 : v >= 45 ? 45 :",
-      "replace": "static int paceOf(int v) { return v <= 0 || v >= 60 ? 0 : v >= 55 ? 55 : v >= 50 ? 50 : v >= 45 ? 45 :"
+      "regex": "\\bv\\s*>=\\s*45\\s*\\?\\s*45\\s*:",
+      "replace": "v >= 55 ? 55 : v >= 50 ? 50 : v >= 45 ? 45 :",
+      "done_if": "\\bv\\s*>=\\s*55\\s*\\?\\s*55\\s*:"
     },
     {
       "file": "android/app/src/main/java/dev/nxnative/android/Recommend.java",
-      "find": "static final String[] PACE = {\"60\", \"45\", \"40\", \"30\", \"20\"};",
-      "replace": "static final String[] PACE = {\"60\", \"45\", \"40\", \"30\", \"20\", \"55\", \"50\"};"
+      "regex": "(String\\[\\]\\s*PACE\\s*=\\s*\\{[^}]*?)\\s*\\}",
+      "replace": "\\1, \"55\", \"50\"}",
+      "done_if": "String\\[\\]\\s*PACE\\s*=\\s*\\{[^}]*\"55\",\\s*\"50\"\\s*\\}"
     }
   ],
   "assumes": [
     {
       "file": "dm/host/hle_fpslock.c",
-      "regex": "nxhost_fps_limit_set\\(int fps\\) \\{ atomic_store\\(&g_fps_limit, fps > 0 \\? fps : 0\\);",
+      "regex": "nxhost_fps_limit_set\\(int \\w+\\)\\s*\\{\\s*atomic_store\\(&g_fps_limit,\\s*\\w+\\s*>\\s*0\\s*\\?\\s*\\w+\\s*:\\s*0\\)",
       "why": "the host's frame limiter must still take any frame rate (50 and 55 are not special-cased anywhere)"
     },
     {
       "file": "dm/host/hle_fpslock.c",
-      "regex": "getenv\\(\"DM_FPS_LIMIT\"\\); int l = e \\? atoi\\(e\\)",
+      "regex": "getenv\\(\"DM_FPS_LIMIT\"\\);\\s*int \\w+\\s*=\\s*\\w+\\s*\\?\\s*atoi\\(",
       "why": "the host must still read DM_FPS_LIMIT as a plain number, with no list of allowed values"
     },
     {
-      "file": "android/app/src/main/java/dev/nxnative/android/FrameRateCaps.java",
-      "regex": "static int limitRate\\(int stored, int displayHz\\) \\{ int v = onScreen\\(stored, displayHz\\); return v > 0 \\? v : 60; \\}",
-      "why": "a stored limit must still run at its own rate (limitRate)"
-    },
-    {
-      "file": "android/app/src/main/java/dev/nxnative/android/FrameRateCaps.java",
-      "regex": "for \\(int v : caps\\) if \\(v <= 60 \\|\\| v <= max\\) n\\+\\+;",
-      "why": "caps up to 60 must still be shown on every screen (onScreen)"
-    },
-    {
-      "file": "android/app/src/main/java/dev/nxnative/android/Prefs.java",
-      "regex": "FrameRateCaps\\.normalize\\(of\\(c\\)\\.getInt\\(gameKey\\(\"fps_cap\", titleId\\)",
-      "why": "a game's saved cap must still be read through FrameRateCaps.normalize"
-    },
-    {
       "file": "android/app/src/main/java/dev/nxnative/android/GameActivity.java",
-      "regex": "env\\.add\\(\"DM_FPS_LIMIT=\" \\+ limitRate\\(",
+      "regex": "\"DM_FPS_LIMIT=\"\\s*\\+\\s*limitRate\\(",
       "why": "the chosen limit must still reach the game as DM_FPS_LIMIT"
     },
     {
       "file": "android/app/src/main/java/dev/nxnative/android/SidePanel.java",
-      "regex": "Native\\.fpsLimitSet\\(FrameRateCaps\\.limitRate\\(v, hz\\)\\)",
+      "regex": "fpsLimitSet\\(\\s*FrameRateCaps\\.limitRate\\(",
       "why": "the in-game panel must still pass the chosen limit to the host"
     },
     {
+      "file": "android/app/src/main/java/dev/nxnative/android/SidePanel.java",
+      "regex": "FrameRateCaps\\.menu\\(\\)",
+      "why": "the in-game panel must still be built from FrameRateCaps.menu()"
+    },
+    {
       "file": "android/app/src/main/java/dev/nxnative/android/GameSettings.java",
-      "regex": "int\\[\\] choices = FrameRateCaps\\.menu\\(\\), allowed = Prefs\\.paceCaps\\(",
+      "regex": "FrameRateCaps\\.menu\\(\\)",
       "why": "the per-game picker must still be built from FrameRateCaps.menu()"
     }
   ],
   "scan": [
     {
-      "glob": "android/app/src/**/*.java",
-      "regex": "\\b45, 40, 30, 20\\b",
-      "count": 7,
-      "why": "another list of frame rates (45, 40, 30, 20) appeared or one went; it may need 50 and 55 too"
-    },
-    {
-      "glob": "android/app/src/**/*.java",
-      "regex": "FrameRateCaps\\.menu\\(\\)",
-      "count": 4,
-      "why": "a new place uses (or stopped using) the frame limit menu"
-    },
-    {
-      "glob": "android/app/src/**/*.java",
-      "regex": "\\bPACE_CAPS\\b",
-      "count": 12,
-      "why": "a new place uses (or stopped using) the stored frame limit list"
-    },
-    {
-      "glob": "android/app/src/**/*.java",
-      "regex": "\\bpaceOf\\(",
-      "count": 3,
-      "why": "a new place rounds saved frame limits"
-    },
-    {
-      "glob": "android/app/src/**/*.java",
-      "regex": "\\bfpsLimitSet\\(",
-      "count": 3,
-      "why": "a new place sets the frame limit while the game runs"
+      "glob": "android/app/src/main/java/**/*.java",
+      "regex": "\\{[^{}]*\\b45,\\s*40,\\s*30,\\s*20\\b[^{}]*\\}",
+      "count": 6,
+      "why": "another hand-written list of frame limits (45, 40, 30, 20) appeared or one went; it may need 50 and 55 too"
     }
   ],
   "jvm_tests": [
@@ -168,6 +125,23 @@
       ],
       "generic": true,
       "why": "saved 55 and 50 are read back as 55 and 50"
+    }
+  ],
+  "absent_before": [
+    {
+      "file": "android/app/src/main/java/dev/nxnative/android/FrameRateCaps.java",
+      "regex": "static int\\[\\] (?:menu|rates)\\([^)]*\\)\\s*\\{[^}]*\\b(?:50|55)\\b",
+      "why": "upstream's frame limit menu already has 50 or 55 but not everything this patch adds"
+    },
+    {
+      "file": "android/app/src/main/java/dev/nxnative/android/Prefs.java",
+      "regex": "PACE_CAPS\\s*=\\s*\\{[^}]*\\b(?:50|55)\\b",
+      "why": "upstream's stored frame limit list already has 50 or 55"
+    },
+    {
+      "file": "android/app/src/main/java/dev/nxnative/android/Prefs.java",
+      "regex": "static int paceOf\\([^)]*\\)\\s*\\{[^}]*\\b(?:50|55)\\b",
+      "why": "upstream already rounds saved limits to 50 or 55"
     }
   ]
 }

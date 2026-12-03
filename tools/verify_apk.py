@@ -20,8 +20,9 @@ Options on a check:
   "generic": true    the check does not depend on OUR code, so it also holds when upstream built the feature itself.
                      When the patch tool reported "upstream-has-it" for a patch (--report), only its generic checks run.
 
-Usage: verify_apk.py --apk X --variant NAME --package P --code N [--report report.json] [--identity-only]
-       --identity-only: only package, version code and not-debuggable (the signing job uses it)
+Usage: verify_apk.py --apk X --variant NAME --package P --code N --name X.Y.Z [--report report.json] [--identity-only]
+       [--official-kits manifest.tsv]   when the official release downloads its game data
+       --identity-only: only package, version number and code, and not-debuggable (the signing job uses it)
 {{env:NAME}} in a check is filled from the environment, as in the patches. Exit 0 all good, 1 a check failed.
 """
 import argparse
@@ -82,14 +83,40 @@ def smali_values(text):
     return out
 
 
+def kit_rows(manifest_text):
+    """{title id: (file, sha256)} of a build-kit manifest (tab separated: title, version, file, size, sha256, ...)"""
+    rows = {}
+    for line in manifest_text.splitlines():
+        c = line.split("\t")
+        if line.startswith("#") or len(c) < 5:
+            continue
+        rows[c[0]] = (c[2], c[4])
+    return rows
+
+
+def compare_kits(ours, official):
+    """Problems (empty: none). Our app asks the maintainer's download server for the files our list names, so the list must
+    name exactly the files the official list does."""
+    a, b = kit_rows(ours), kit_rows(official)
+    if not b:
+        return ["the official list of kits could not be read"]
+    out = []
+    for title in sorted(set(a) | set(b)):
+        if a.get(title) != b.get(title):
+            out.append(f"{title}: ours {a.get(title, ('missing',))[0]}, official {b.get(title, ('missing',))[0]}")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--apk", required=True)
     ap.add_argument("--variant", required=True)
     ap.add_argument("--package", required=True)
     ap.add_argument("--code", required=True, type=int)
+    ap.add_argument("--name", required=True, help="the version name: the same number as the upstream release")
     ap.add_argument("--report", help="the patch tool's JSON report for this build")
     ap.add_argument("--identity-only", action="store_true")
+    ap.add_argument("--official-kits", help="the official APK's assets/kits/manifest.tsv: ours must name the same files")
     ap.add_argument("--aapt2")
     ap.add_argument("--apkanalyzer")
     a = ap.parse_args()
@@ -113,6 +140,8 @@ def main():
     m = re.search(r"package: name='([^']+)' versionCode='(\d+)'", badging)
     result(bool(m) and m.group(1) == a.package, f"package is {a.package} (found {m.group(1) if m else badging[:120]!r})")
     result(bool(m) and int(m.group(2)) == a.code, f"version code is {a.code} in every variant (found {m.group(2) if m else '?'})")
+    vn = re.search(r"versionName='([^']*)'", badging)
+    result(bool(vn) and vn.group(1) == a.name, f"version number is {a.name}, the same as upstream's release (found {vn.group(1) if vn else '?'})")
     result("application-debuggable" not in badging, "the app is not debuggable (adb run-as cannot reach its data)")
     if a.identity_only:
         print("\nIDENTITY CHECK FAILED" if problems else "\nIDENTITY CHECK OK")
@@ -154,6 +183,12 @@ def main():
             have = method_values(c["class"], c["method"])
             return all(v in have for v in c["values"])
         raise RuntimeError("unknown check type " + t)
+
+    if a.official_kits:
+        with zipfile.ZipFile(a.apk) as z:
+            ours = z.read("assets/kits/manifest.tsv").decode("utf-8") if "assets/kits/manifest.tsv" in entries else ""
+        diff = compare_kits(ours, Path(a.official_kits).read_text(encoding="utf-8"))
+        result(not diff, f"game data downloads ask for exactly the official files ({len(kit_rows(ours))} games)" + ("" if not diff else f": {len(diff)} differ, e.g. " + "; ".join(diff[:3])))
 
     # what every APK must contain, whatever its patches (patches/_baseline.json)
     for c in load_baseline().get("verify", []):

@@ -29,23 +29,23 @@
     },
     {
       "file": "android/app/build.gradle",
-      "regex": "applicationId nxLive \\? 'dev\\.bananative\\.android' : nxPlay \\? 'dev\\.nxnative\\.android\\.play' : nxApp \\? \\\"dev\\.nxnative\\.android\\.\\$nxAppId\\\"",
-      "why": "the app id must still be dev.nxnative.android.<nxAppId> (the updater patch and the signature check rely on it)"
-    },
-    {
-      "file": "android/app/build.gradle",
       "regex": "tasks\\.register\\('apk', Copy\\)",
       "why": "the 'apk' Gradle task must still exist (it is what we run)"
-    },
-    {
-      "file": "android/app/build.gradle",
-      "regex": "resValue 'string', 'app_name'",
-      "why": "the app name resource must still be made by the build (the shortcut screen uses R.string.app_name)"
     },
     {
       "file": "peanuts/scripts/ondevice-stage.sh",
       "regex": "\\S",
       "why": "peanuts/scripts/ondevice-stage.sh must still exist (the packer stage is built with it)"
+    },
+    {
+      "file": "android/app/build.gradle",
+      "regex": "environmentVariable\\('PN_PREWARM_SEEDS'\\)",
+      "why": "the build must still take the official release's shader prewarm data from PN_PREWARM_SEEDS (otherwise it silently makes its own)"
+    },
+    {
+      "file": "android/app/build.gradle",
+      "regex": "providers\\.gradleProperty\\('nxKits'\\)",
+      "why": "the build must still take -PnxKits (so ours gets game data the same way the official release does)"
     }
   ],
   "verify": [

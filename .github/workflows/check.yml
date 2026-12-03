@@ -23,10 +23,14 @@ concurrency:
 
 env:
   UPSTREAM: igawa6/peanuts-native
+  FIXTURE_TAG: v0.1.11-1          # what tests/test_patch.py is written against; raise it when a patch is rewritten for a newer upstream
 
 jobs:
   tests:
     name: Patcher tests
+    # the tests prove the PATCHER works, so they run against one fixed upstream release (moving upstream is the 'ahead' job's task):
+    # otherwise an ordinary upstream change would turn them red for no fault of ours
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -37,14 +41,11 @@ jobs:
           persist-credentials: false
       - name: Lint
         run: python3 tools/sashimi_patch.py --lint
-      - name: Tests against the latest upstream release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Tests against the fixed upstream release the patches were written for
         run: |
           set -euo pipefail
-          tag=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
-          git clone -q --depth 1 --branch "$tag" "https://github.com/$UPSTREAM.git" upstream
-          env -u GH_TOKEN python3 tests/test_patch.py --upstream upstream
+          git clone -q --depth 1 --branch "$FIXTURE_TAG" "https://github.com/$UPSTREAM.git" upstream
+          python3 tests/test_patch.py --upstream upstream
 
   ahead:
     name: Would upstream ${{ matrix.ref }} break a variant?

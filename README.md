@@ -40,6 +40,10 @@ Each patch is its own folder with a `patch.json`: exact snippets to find and wha
 
 Same app id, same version code and same signing key: any of them installs over any other and keeps your saves. Each is built in its own job, so a patch that stops fitting only stops the versions that contain it. The in-app updater of each version offers the same version.
 
+## What is in every version
+
+Besides its own changes, every APK points the updater here and behaves like the official release (`like-the-release`: not debuggable, no remote control from other apps unless you switch it on, no `-dev` label). The shader prewarm data is taken from the official APK of the same release, as upstream's own instructions describe. Game data comes the way the official release gets it: if that downloads each game's data when it is set up, so does ours, from the maintainer's own download list, and the build checks that ours names exactly the same files.
+
 ## Safety checks
 
 * `assumes`: code a patch depends on but does not edit (for example the exported launch entry the shortcut points at). If it changes, that version is stopped, because it would still compile but no longer work.
