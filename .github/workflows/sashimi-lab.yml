@@ -185,19 +185,40 @@ jobs:
           java-version: '17'
       - name: Install the packages the tools import
         run: python -m pip install -r .github/requirements/lint.txt
-      - name: The official release this branch is based on
+      - name: The official release this branch is based on, and the commit with Sashimi's own changes
+        id: bases
         run: |
           set -euo pipefail
           tag=$(tr -d ' \r\n' < sashimi/UPSTREAM)
           git fetch -q --no-tags "https://github.com/$UPSTREAM.git" "refs/tags/$tag:refs/tags/official-base"
           git merge-base --is-ancestor official-base HEAD || { echo "::error::this branch does not contain the official $tag"; exit 1; }
           echo "official $tag: $(git rev-parse --short official-base)"
+          patched=$(git log --format=%H --grep='^Sashimi: ' -n 1 official-base..HEAD)
+          [ -n "$patched" ] || { echo "::error::no commit with Sashimi's own changes (subject 'Sashimi: ...') after the official release"; exit 1; }
+          echo "Sashimi's own changes: $(git log --format='%h %s' -n 1 "$patched")"
+          echo "official=$(git rev-parse official-base)" >> "$GITHUB_OUTPUT"
+          echo "patched=$patched" >> "$GITHUB_OUTPUT"
+      # The tests' results at those two commits never change (the commits do not), so the first run saves them and later runs read them: each run then
+      # tests only this branch's code. A new base commit, Python or runner gives a new key, and the results are made again
+      - name: The saved results at the base commits
+        id: saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/base-results
+          key: lab-base-results-v1-${{ runner.os }}-${{ steps.bases.outputs.official }}-${{ steps.bases.outputs.patched }}-py3.14
       - name: peanuts/tests, against the official release
         run: |
           set -u
-          git worktree add -q --detach "$RUNNER_TEMP/base" official-base
+          saved="$RUNNER_TEMP/base-results/peanuts-tests"
           run() { (cd "$1" && for t in peanuts/tests/test_*.py; do python "$t" > /dev/null 2>&1 || echo "$t"; done) | sort; }
-          run "$RUNNER_TEMP/base" > "$RUNNER_TEMP/fail.base"
+          if [ -f "$saved" ]; then
+            echo "the official release's results: saved by an earlier run"
+            cp "$saved" "$RUNNER_TEMP/fail.base"
+          else
+            git worktree add -q --detach "$RUNNER_TEMP/base" official-base
+            run "$RUNNER_TEMP/base" > "$RUNNER_TEMP/fail.base"
+            mkdir -p "$(dirname "$saved")" && cp "$RUNNER_TEMP/fail.base" "$saved"
+          fi
           run "$PWD" > "$RUNNER_TEMP/fail.head"
           echo "failing at the official release: $(wc -l < "$RUNNER_TEMP/fail.base"), here: $(wc -l < "$RUNNER_TEMP/fail.head")"
           new=$(comm -13 "$RUNNER_TEMP/fail.base" "$RUNNER_TEMP/fail.head")
@@ -205,12 +226,20 @@ jobs:
             echo "::error::new test failures:"; for t in $new; do echo "::group::$t"; python "$t" 2>&1 | tail -n 60; echo "::endgroup::"; done; exit 1
           fi
       - name: Tool tests and checks (peanuts/scripts/pr_checks.sh), against the commit with Sashimi's own changes
+        env:
+          PR_CHECKS_BASE_TESTS: ${{ runner.temp }}/base-results/tool-tests
+        run: sh peanuts/scripts/pr_checks.sh "${{ steps.bases.outputs.patched }}"
+      - name: Whether both base results are made
+        id: made
+        if: always() && steps.saved.outputs.cache-hit != 'true'
         run: |
-          set -eu
-          patched=$(git log --format=%H --grep='^Sashimi: ' -n 1 official-base..HEAD)
-          [ -n "$patched" ] || { echo "::error::no commit with Sashimi's own changes (subject 'Sashimi: ...') after the official release"; exit 1; }
-          echo "Sashimi's own changes: $(git log --format='%h %s' -n 1 "$patched")"
-          sh peanuts/scripts/pr_checks.sh "$patched"
+          if [ -f "$RUNNER_TEMP/base-results/peanuts-tests" ] && [ -f "$RUNNER_TEMP/base-results/tool-tests" ]; then echo "both=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Save the base results for the next runs
+        if: always() && steps.made.outputs.both == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/base-results
+          key: ${{ steps.saved.outputs.cache-primary-key }}
 
   sign:
     name: Sign lab

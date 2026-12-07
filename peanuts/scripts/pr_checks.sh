@@ -17,7 +17,14 @@ echo "pull request checks: HEAD $(git rev-parse --short HEAD) against the merge-
 
 # 1. The tool tests (dm/tools/tests): the failing tests by name, HEAD's new ones held against it
 tests() { (cd "$1" && python3 -m unittest discover -s dm/tools/tests -p 'test_*.py' 2>&1) | grep -E '^(FAIL|ERROR):' | sort -u; }
-tests "$out/base" > "$out/tests.base"
+# SASHIMI LAB: PR_CHECKS_BASE_TESTS names a file of the merge-base's failing tests from an earlier run (the merge-base never changes, so neither do they):
+# read when it is there, written when it is not
+if [ -n "${PR_CHECKS_BASE_TESTS:-}" ] && [ -f "$PR_CHECKS_BASE_TESTS" ]; then
+    cp "$PR_CHECKS_BASE_TESTS" "$out/tests.base"; echo "tool tests at the merge-base: the saved results of an earlier run"
+else
+    tests "$out/base" > "$out/tests.base"
+    if [ -n "${PR_CHECKS_BASE_TESTS:-}" ]; then mkdir -p "$(dirname "$PR_CHECKS_BASE_TESTS")" && cp "$out/tests.base" "$PR_CHECKS_BASE_TESTS"; fi
+fi
 tests "$head" > "$out/tests.head"
 added=$(comm -13 "$out/tests.base" "$out/tests.head")
 echo "tool tests: $(wc -l < "$out/tests.head" | tr -d ' ') failing at HEAD, $(wc -l < "$out/tests.base" | tr -d ' ') at the merge-base"
@@ -26,8 +33,8 @@ if [ -n "$added" ]; then new=1; echo "NEW tool test failures:"; echo "$added" | 
 # 2. The checks that pass or fail as a whole
 check() {   # check <name> <command...>: run at both; a failure only at HEAD is new
     name=$1; shift
-    (cd "$out/base" && "$@" > "$out/c.base" 2>&1); b=$?
     (cd "$head" && "$@" > "$out/c.head" 2>&1); h=$?
+    b=0; [ $h -eq 0 ] || { (cd "$out/base" && "$@" > "$out/c.base" 2>&1); b=$?; }   # SASHIMI LAB: the merge-base only when HEAD fails (its result decides nothing otherwise)
     if [ $h -eq 0 ]; then echo "ok    $name"
     elif [ $b -ne 0 ]; then echo "base  $name (fails at the merge-base too, not held against this pull request)"
     else new=1; echo "NEW   $name:"; tail -n 15 "$out/c.head" | sed 's/^/  /'
