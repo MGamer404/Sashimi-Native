@@ -25,7 +25,7 @@ IMG = bytearray(0x5000); tabjumps = {}; jumps = {}   # the globals the recognize
 # PEANUTS(upstream-candidate): load the scheduled resolver and its instruction groups.
 scope = {'re': re, 'struct': struct, 'ARM64_OP_IMM': ARM64_OP_IMM, 'IMG': IMG, 'tabjumps': tabjumps, 'jumps': jumps,
          **{name: value for name, value in globals().items() if name.startswith('CS_GRP_')}}
-exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('num', 'copied_base', 'table_base', 'table_cands', 'forward_table_base', 'check_before_copy', 'jump_offsets', 'jump_adr_offsets', 'jump_zero_extended', 'jump_masked_pred', 'jump_masked_not', 'jump_scheduled_offsets', 'jump_guarded_paths')], type_ignores=[]), str(TOOLS / 'patch_nso.py'), 'exec'), scope)   # PEANUTS: jump_guarded_paths
+exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('num', 'copied_base', 'table_base', 'table_cands', 'forward_table_base', 'check_before_copy', 'jump_offsets', 'jump_adr_offsets', 'jump_zero_extended', 'jump_masked_pred', 'jump_masked_not', 'jump_scheduled_offsets', 'jump_guarded_paths', 'base_copy_load')], type_ignores=[]), str(TOOLS / 'patch_nso.py'), 'exec'), scope)   # PEANUTS: jump_guarded_paths
 
 
 def mov(dst, src, wide=True): return (0xaa0003e0 if wide else 0x2a0003e0) | src << 16 | dst
@@ -74,6 +74,45 @@ LDRSW_X18 = 0xb8a07800 | 6 << 16 | 27 << 5 | 18           # ldrsw x18, [x27, x6,
 
 def cbz_w18(frm, to): return 0x34000000 | (((to - frm) >> 2) & 0x7ffff) << 5 | 18
 def bhi(frm, to): return 0x54000008 | (((to - frm) >> 2) & 0x7ffff) << 5
+
+
+class BaseCopyLoad(unittest.TestCase):
+    """SASHIMI LAB: Torchlight 2 v5 main+0x19e0a6c: the entry is loaded through the base register, the add takes the copy made before it"""
+    TABLE = 0x4c00
+    TARGETS = [44 + 4 * i for i in range(5)]
+    LDRSW_X18_X18_X13 = 0xb8a07800 | 13 << 16 | 18 << 5 | 18   # ldrsw x18, [x18, x13, lsl #2] (Torchlight 2's word b8ad7a52)
+    CMP_W13_4 = 0x7100001f | 4 << 10 | 13 << 5                 # cmp w13, #4
+
+    def setUp(self):
+        tabjumps.clear(); jumps.clear()
+        for i, target in enumerate(self.TARGETS): struct.pack_into('<i', IMG, self.TABLE + 4 * i, target - self.TABLE)
+
+    def words(self, **over):
+        # cmp w13,#4; b.hi exit; adrp x18 + add x18; mov x0,x18; ldrsw x18,[x18,x13,lsl #2]; add x18,x18,x0; br x18
+        words = [self.CMP_W13_4, bhi(4, 40), ADRP(18, 8, self.TABLE), ADDI(18, 18, self.TABLE & 0xfff), mov(0, 18), NOP,
+                 self.LDRSW_X18_X18_X13, NOP, ADDR(18, 18, 0), BR(18), RET] + [NOP] * 10
+        for k, v in over.items(): words[int(k[1:])] = v
+        return words
+
+    def site(self, words, **kw):
+        md = Cs(CS_ARCH_ARM64, CS_MODE_ARM); md.detail = True
+        ins = [p for i, word in enumerate(words) for p in md.disasm(struct.pack('<I', word), 4 * i)]
+        return scope['jump_offsets'](ins, next(i for i, p in enumerate(ins) if p.address == 36), **kw)
+
+    def test_targets(self):
+        self.assertEqual(self.site(self.words(), base_copy=True), self.TARGETS)
+
+    def test_only_when_asked(self):   # the earlier attempts do not take this form, so the tables they read keep their targets
+        self.assertIsNone(self.site(self.words()))
+        self.assertIsNone(self.site(self.words(), copy_first=True, far_base=True))
+
+    def test_writes_between_are_rejected(self):
+        for over in ({'w5': mov(0, 9)}, {'w5': ADDI(18, 18, 8)}, {'w7': mov(0, 9)}, {'w5': 0x94000000}):   # the copy, the base, the copy after the load, a call
+            with self.subTest(over={k: hex(v) for k, v in over.items()}):
+                self.assertIsNone(self.site(self.words(**over), base_copy=True))
+
+    def test_no_copy_is_rejected(self):
+        self.assertIsNone(self.site(self.words(w4=NOP), base_copy=True))
 
 
 class AdrOffsetBounds(unittest.TestCase):

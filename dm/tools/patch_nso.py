@@ -963,7 +963,7 @@ def check_before_copy(insl, ctx, ld, idx, rb=None):   # PEANUTS(upstream-candida
     else: return None
     return ctx[b_idx - 1]
     # PEANUTS end
-def jump_offsets(insl, j, copy_first=False, far_base=False, forward_base=False):
+def jump_offsets(insl, j, copy_first=False, far_base=False, forward_base=False, base_copy=False):
     """The br x18 is preceded by the offset-table form (Engage main+0x12eec94): cmp w18,#N; b.hi; ldrsw x18,[xB,x18,lsl #2]; add x18,x18,xB.
     The index may be another register, and the bounds check may be on a register copied into it: Link's Awakening's GLSLC (subsdk0+0x1be6e8) has
     sub w0,w18,#0xd1; cmp w0,#0x31; b.hi; ldrsw x18,[x17,x0,lsl #2], its movie module (subsdk1+0xae9a4) cmp w21,#7; b.hi; ...; mov w18,w21; ldrsw x18,[x4,x18,lsl #2].
@@ -978,6 +978,7 @@ def jump_offsets(insl, j, copy_first=False, far_base=False, forward_base=False):
     if not add: return None
     _, t, rb = add.op_str.split(', ')   # t = the loaded entry, rb = the table base
     ld = next((p for p in reversed(ctx) if p.mnemonic == 'ldrsw' and re.fullmatch(rf'{t}, \[{rb}, x(\d+), lsl #2\]', p.op_str)), None)
+    if not ld and base_copy: ld, rb = base_copy_load(ctx, add, t, rb)
     if not ld: return None
     # GLSLC subsdk0+0x2f403c checks a masked copy instead: and w16,w18,#0x3f; cmp w16,#0xe; b.hi; ...; and x18,x18,#0x3f; ldrsw x18,[x15,x18,lsl #2]
     idx = {'w' + re.fullmatch(rf'{t}, \[{rb}, x(\d+), lsl #2\]', ld.op_str).group(1)}   # pyright: ignore[reportOptionalMemberAccess]  # ld was chosen by this match
@@ -1037,6 +1038,28 @@ def jump_offsets(insl, j, copy_first=False, far_base=False, forward_base=False):
     if page is None: return None
     tb = page + lo
     return [tb + struct.unpack_from('<i', IMG, tb + 4 * i)[0] for i in range(n)]
+def base_copy_load(ctx, add, t, rb):
+    """SASHIMI LAB: Torchlight 2 v5 main+0x19e0a6c: cmp w13,#0x8f; b.hi; adrp x18 + add x18,x18,#0x118; mov x0,x18; ldrsw x18,[x18,x13,lsl #2]; add x18,x18,x0; br x18.
+    The entry is loaded through the base's own register and the add takes the copy made before it (OCTOPATH TRAVELER loads through the copy instead). The two hold one
+    value when nothing writes either between the copy and the load, the copy is not written from the load to the add, and no branch, call or trap lies between the copy
+    and the add. Returns (the load, the register it read the base from), with which the base's writer chain is followed as for the other form; (None, rb) otherwise"""
+    ka = ctx.index(add)
+    def writes(p, reg):   # Capstone lists a compare's first operand as written; only its flags change
+        return p.mnemonic not in ('cmp', 'cmn', 'tst') and any(p.reg_name(r) in (reg, 'w' + reg[1:]) for r in p.regs_access()[1])
+    flow = ('b', 'bl', 'br', 'blr', 'ret', 'cbz', 'cbnz', 'tbz', 'tbnz', 'svc', 'hvc', 'smc', 'brk', 'hlt', 'eret', 'drps')
+    for kl in range(ka - 1, -1, -1):
+        p = ctx[kl]
+        m = re.fullmatch(rf'{t}, \[(x\d+), x\d+, lsl #2\]', p.op_str) if p.mnemonic == 'ldrsw' else None
+        if not m: continue
+        src = m.group(1)
+        if src == rb: break
+        km = next((k for k in range(kl - 1, -1, -1) if ctx[k].mnemonic == 'mov' and ctx[k].op_str == f'{rb}, {src}'), None)
+        if km is None: break
+        between = ctx[km + 1:ka]
+        if any(q.mnemonic in flow or q.mnemonic.startswith('b.') for q in between): break
+        if any(writes(q, src) or writes(q, rb) for q in ctx[km + 1:kl]) or any(writes(q, rb) for q in ctx[kl + 1:ka]): break
+        return p, src
+    return None, rb
 def jump_zero_extended(insl, j):
     """cmp wS,#N; b.hi exit; and xI,xS,#0xffffffff; ldrsw xE,[xB,xI,lsl #2]; add x18,xE,xB; br x18.
     Mario Tennis Aces 1.0.0 main+0x35837c zero-extends the checked value rather than checking another masked copy. Require straight-line data flow from the guard to the br,
@@ -1698,6 +1721,7 @@ def analyse_fn(fa, fb):
                     if scheduled := jump_scheduled_offsets(insl, j, IMG, MOD.segments[1], bounds):
                         tgt, scheduled_dispatches[ins.address] = scheduled
                 if not tgt: tgt = jump_guarded_paths(insl, j)   # PEANUTS(upstream-candidate): the same bounds check on each path into the load, the index copied before them all
+                if not tgt: tgt = jump_offsets(insl, j, base_copy=True)   # SASHIMI LAB: the entry loaded through the base, the add on its copy (Torchlight 2); tried last, so every table read before keeps its targets
                 if not tgt: raise AssertionError(f'jump table {ins.address:x}' + jump_context(insl, j, fa))   # SASHIMI LAB: the instructions around it, for a new form
                 tabjumps[ins.address] = tgt; continue
             jumps[ins.address] = (base, width)
