@@ -1643,6 +1643,14 @@ class Tracked(dict):
 # PEANUTS(upstream-candidate): actual unwind extents for the scheduled resolver.
 scheduled_bounds = None
 
+def jump_context(insl, j, fa):
+    """SASHIMI LAB: an unrecognized jump table's surroundings for the build log (a game tried on the phone): the function's start and the instructions from
+    64 before the br to 2 after it, each with its address and word, so a new form can be read from the log alone"""
+    lines = ['', f'function main+{fa:x}; instructions before and after the br:']
+    for ins in insl[max(0, j - 64):j + 3]:
+        lines.append(f'  {ins.address:x}: {bytes(ins.bytes).hex()}  {ins.mnemonic} {ins.op_str}' + ('   <- this br' if ins is insl[j] else ''))
+    return chr(10).join(lines)
+
 def analyse_fn(fa, fb):
     """One function's windows (addresses), retry blocks ([(addresses, fall-through)] pairs), retry block interiors, tail call br, jump tables [(br, entry)] in order, and
     whether it read the tables of other functions (a worker only)"""
@@ -1690,7 +1698,7 @@ def analyse_fn(fa, fb):
                     if scheduled := jump_scheduled_offsets(insl, j, IMG, MOD.segments[1], bounds):
                         tgt, scheduled_dispatches[ins.address] = scheduled
                 if not tgt: tgt = jump_guarded_paths(insl, j)   # PEANUTS(upstream-candidate): the same bounds check on each path into the load, the index copied before them all
-                assert tgt, f'jump table {ins.address:x}'
+                if not tgt: raise AssertionError(f'jump table {ins.address:x}' + jump_context(insl, j, fa))   # SASHIMI LAB: the instructions around it, for a new form
                 tabjumps[ins.address] = tgt; continue
             jumps[ins.address] = (base, width)
     # No branch from outside may enter the middle of a window, except an out-of-line retry onto its store-exclusive (retry_block).  # PEANUTS (PR #164)
