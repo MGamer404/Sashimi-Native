@@ -65,6 +65,15 @@ public final class Experimental {
         return d != null && S_READY.equals(lab(titleId).get(K_STATE)) && new File(d, PROFILE_BIN).isFile();
     }
 
+    /**
+     * Whether the game has a provisional profile.bin to build and play with: written by the survey from its first guesses (the rewrite step reads it), then
+     * again by the finish with the split's tables. A failed try has none to use
+     */
+    public static boolean usable(String titleId) {
+        File d = titleId == null ? null : dir(titleId);
+        return d != null && has(titleId) && new File(d, PROFILE_BIN).isFile();
+    }
+
     /** Every row.tsv, one line each, for Profile.all; "" when there are none */
     public static String rows() {
         File r = root;

@@ -169,8 +169,23 @@ def _survey(dump, version, root, folder, tid, name, values):
     shutil.rmtree(survey_dir, ignore_errors=True)
     builds = builds_field((folder / 'game.tsv').read_text(encoding='utf-8'))
     write_row(folder, tid, name or tid, 0, builds)
+    write_profile_bin(root, folder)   # the rewrite step, before the split, reads the profile (GenericProfile: DM_PROFILE_PATH); finish writes it again with the tables
     write_lab(folder, {'state': S_SURVEYED, 'verdict': V_OK, 'why': '', **values})
     touch(root)
+
+
+def write_profile_bin(root, folder):
+    """profile.bin, the generic host's runtime profile, from the folder's game.tsv and tables (gen_runtime_profile.build_profile_bytes, as the PC build makes it)"""
+    _paths()
+    os.environ['DM_GAMES_DIR'] = str(root)   # the profile's folder is found through dm/games/game.py as the build finds it
+    import game, gen_runtime_profile
+    try:
+        data = gen_runtime_profile.build_profile_bytes(game.Game(folder))
+    except SystemExit as e:   # the generator stops with sys.exit and a sentence; in-process that must not end the packer
+        raise RuntimeError(str(e.code)) from None
+    tmp = folder / 'profile.bin.tmp'
+    tmp.write_bytes(data)
+    os.replace(tmp, folder / 'profile.bin')
 
 
 def survey(dump, version, root, tid, name):
@@ -205,13 +220,7 @@ def finish(root, tid, split):
             return 0
         builds = builds_field((folder / 'game.tsv').read_text(encoding='utf-8'))
         write_row(folder, tid, keep.get('name') or tid, len(keys), builds)
-        _paths()
-        os.environ['DM_GAMES_DIR'] = str(root)   # the profile's folder is found through dm/games/game.py as the build finds it
-        import game, gen_runtime_profile
-        data = gen_runtime_profile.build_profile_bytes(game.Game(folder))
-        tmp = folder / 'profile.bin.tmp'
-        tmp.write_bytes(data)
-        os.replace(tmp, folder / 'profile.bin')
+        write_profile_bin(root, folder)
         write_lab(folder, {'state': S_READY, 'verdict': V_OK, 'why': '', **keep})
         touch(root)
         return 0

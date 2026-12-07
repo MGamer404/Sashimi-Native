@@ -707,8 +707,9 @@ public final class PackService extends Service {
         wake.acquire(7 * 3600_000L);
         try {
             boolean lab = labJob(j.titleId());   // SASHIMI LAB
-            // SASHIMI LAB: no provisional profile yet: the survey makes it, and the gate below then finds the game (a verdict other than ok stops the job with its sentence)
-            if (lab && !Experimental.has(j.titleId())) {
+            // SASHIMI LAB: no provisional profile yet (or one from before the survey wrote profile.bin): the survey makes it, and the gate below then finds the
+            // game (a verdict other than ok stops the job with its sentence)
+            if (lab && !Experimental.usable(j.titleId())) {
                 String why = labSurvey(j);
                 if (why != null) {
                     stepLog(j, "not started: " + why);

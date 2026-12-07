@@ -31,7 +31,7 @@ public final class GenericProfile {
     /** A modded pack can supply its own module list in profile.bin. Its pipeline seed still comes from the APK. */
     public static List<String> envLines(Context c, String titleId, File packDir) throws IOException {
         if (!BuildConfig.NX_GENERIC_HOST || titleId == null || titleId.isEmpty()) return Collections.emptyList();
-        if (Experimental.ready(titleId)) return labLines(c, titleId);   // SASHIMI LAB: an experimental game plays its provisional profile (no seed, no programs)
+        if (Experimental.usable(titleId)) return labLines(c, titleId);   // SASHIMI LAB: an experimental game builds and plays with its provisional profile (no seed, no programs)
         File dir = new File(c.getFilesDir(), "peanuts/profiles");
         Files.createDirectories(dir.toPath());
         long installed;

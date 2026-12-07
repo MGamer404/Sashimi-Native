@@ -20,7 +20,7 @@ final class Native {
         if (titleId.equals(loaded)) return;
         if (loaded != null) throw new IllegalStateException("this process runs the host of " + loaded + ", not " + titleId);
         String why = Profile.missing(titleId, null);
-        if (why != null && !Experimental.ready(titleId)) throw new IllegalStateException(why);   // SASHIMI LAB: an experimental game with its provisional profile built
+        if (why != null && !Experimental.usable(titleId)) throw new IllegalStateException(why);   // SASHIMI LAB: an experimental game with its provisional profile built
         try {
             // PEANUTS: -PnxGenericHost=true builds one libnxhost.so/libnxlaunch.so for every title instead of a pair per title;
             // the title's own data comes from its profile.bin at start (DM_PROFILE_PATH, dm/host/main.c host_preload), not from which library got loaded.
