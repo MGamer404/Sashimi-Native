@@ -46,6 +46,14 @@ final class GameSettings {
         a.gameSettings(g);
     }
 
+    /** SASHIMI LAB: "Try it (experimental)": says what it is, then LabBuild.start queues the build from the game's own folder (the dump Prepare takes: g.gameDir) */
+    private static void tryExperimental(MainActivity a, Game g) {
+        new PadFocus.Builder(a).setTitle("Try this game?")
+                .setMessage("This game is not supported yet. The app can try anyway: it reads the game's files, guesses its settings and builds it. This can take a long time, and the game may not start. Nothing leaves your phone.")
+                .setPositiveButton("Try it", (d, w) -> dev.peanuts.lab.LabBuild.start(a, g.titleId, g.name, new File(g.gameDir)))
+                .setNegativeButton("Cancel", null).show();
+    }
+
     static void openOn(MainActivity a, Game g, String t) { tab = t; GamePagePort.at(t); a.gameSettings(g); }   // PEANUTS: at a tab: a user's save in Settings › Users opens its game's Saves tab (UserSaves.open); the page in areas opens at Saves
 
     private static final java.util.Map<String, Boolean> UPDATE = new java.util.concurrent.ConcurrentHashMap<>();   // pack folder: the last answer of the check below
@@ -114,12 +122,16 @@ final class GameSettings {
         boolean wide = a.getResources().getConfiguration().screenWidthDp >= 600 && !GamePagePort.harvesting();   // PEANUTS: its rows taken for the page in areas: the column with every section
         String missing = Profile.missing(id, g.name);
         content.addView(header(a, g, missing == null, wide, close));
+        if (Profile.experimental(id))   // SASHIMI LAB: the provisional profile made on this phone, said under the title
+            Ui.add(content, Ui.small(a, "Experimental: made on this phone from guesses."), 4);
         String[] keys = missing == null ? new String[] {PERFORMANCE, GAME, SAVES, STORAGE} : new String[] {SAVES, STORAGE};
         String[] labels = missing == null ? new String[] {"Performance", "Game", "Saves", "Storage"} : new String[] {"Saves", "Storage"};
         int t = Math.max(0, Arrays.asList(keys).indexOf(tab));
         tab = keys[t];
         Ui.add(content, Ui.tabs(a, labels, t, k -> { tab = keys[k]; a.gameSettingsTop(); }), 4);
         if (missing != null) Ui.add(content, Ui.small(a, missing), 12);
+        if (missing != null)   // SASHIMI LAB: a game this app has no profile of can be tried anyway (LabBuild.start)
+            Ui.add(content, Ui.button(a, "Try it (experimental)", Ui.Kind.PRIMARY, v -> tryExperimental(a, g)), 12, Ui.wrap());
         if (Edition.offered(g)) {   // a set with a Switch 2 Edition (program 1) whose profile this APK has: which one Play starts (Edition); one save for both
             LinearLayout ed = Ui.add(content, Ui.listCard(a), 12);
             boolean on = Edition.on(a, id);
@@ -790,7 +802,7 @@ final class GameSettings {
     // PEANUTS end
     private static void display(MainActivity a, Game g, Runnable done) {
         boolean fill = fillable(Profile.of(g.titleId), mainBuild(g));   // PEANUTS: a third choice for a game that can fill (this pack's build, #362)
-        boolean guess = fill && Profile.of(g.titleId).aspectUntested;   // PEANUTS: rows nobody has seen on a device (game.tsv aspect_plan_untested)
+        boolean guess = fill && Profile.of(g.titleId) != null && Profile.of(g.titleId).aspectUntested;   // SASHIMI LAB: null-safe   // PEANUTS: rows nobody has seen on a device (game.tsv aspect_plan_untested)
         String[] names = fill ? new String[] {Prefs.DISPLAY_NAMES[0], Prefs.DISPLAY_NAMES[1], FILL_NAME + (guess ? ". Untested on this game: it may look wrong or not start; pick Fit to go back" : "")} : Prefs.DISPLAY_NAMES;   // PEANUTS
         new PadFocus.Builder(a).setTitle("Display · " + g.name).setSingleChoiceItems(names, filling(a, g.titleId) ? 2 : Prefs.stretch(a, g.titleId) ? 1 : 0, (x, w) -> {   // PEANUTS: names, Fill
             setDisplay(a, g.titleId, w);   // PEANUTS: setDisplay (Fill)

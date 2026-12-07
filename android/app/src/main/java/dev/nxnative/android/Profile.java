@@ -28,6 +28,7 @@ final class Profile {
     String gpuTs = "submission";   // game.tsv gpu_timestamps (build.gradle gpuTsOf): "segment" or "submission", what the host does without DM_NVN_GPU_TS (Game settings › GPU timing)
     String window = "";   // game.tsv android_window (build.gradle windowOf): the default Game resolution when the player chose none (Prefs.gameWindow), "" for the main screen's
     boolean vegetationDetail;
+    boolean experimental;   // SASHIMI LAB: the row came from a provisional profile made on the phone (Experimental.rows), not this APK's table
     List<Option> options = Collections.emptyList();
     List<OptionGroup> optionGroups = Collections.emptyList();   // PEANUTS: game.tsv option_group rows (build.gradle optionGroupsOf): options shown as one radio choice
     String scenes = "";   // game.tsv scene_scale rows with a scene_scale_palette, then scene_arg rows (build.gradle sceneOf): "name|label|scale|mode" or "name|label|scale|arg|arguments", ';' between them; Game settings › Resolution › Advanced › 3D scene (SceneRes.presets)
@@ -699,11 +700,62 @@ final class Profile {
     }
 
     private static List<Profile> all;
+    private static List<Profile> apkRows;   // SASHIMI LAB: this APK's own rows, parsed once
+    private static long allGeneration = -1;   // SASHIMI LAB: Experimental.generation() at the last parse
 
-    /** The games this APK runs, in build.gradle's order (the first is the default) */
+    /** The games this APK runs, in build.gradle's order (the first is the default), then the experimental games made on this phone */
     static synchronized List<Profile> all() {
-        if (all == null) all = parse(kitIndex(BuildConfig.NX_PROFILES));   // PEANUTS: a remote APK's build kit index: a fix release's rows of this APK's games
+        long g = labGeneration();   // SASHIMI LAB: re-read when a provisional profile changes
+        if (apkRows == null) apkRows = parse(kitIndex(BuildConfig.NX_PROFILES));   // PEANUTS: a remote APK's build kit index: a fix release's rows of this APK's games
+        if (all == null || g != allGeneration) {   // SASHIMI LAB
+            allGeneration = g;
+            List<Profile> out = new ArrayList<>(apkRows);   // SASHIMI LAB: an experimental row never replaces an APK row for the same title ID
+            for (Profile p : parse(labRows())) {
+                boolean apkHas = false;
+                for (Profile a : apkRows) if (a.titleId.equals(p.titleId)) { apkHas = true; break; }
+                if (apkHas) continue;
+                p.experimental = true;
+                out.add(p);
+            }
+            all = Collections.unmodifiableList(out);
+        }
         return all;
+    }
+
+    /** SASHIMI LAB: clears the cache, so the next all() reads the APK's rows and the provisional rows again */
+    public static synchronized void reset() { all = null; apkRows = null; allGeneration = -1; }
+
+    /** SASHIMI LAB: whether titleId's profile in this app is a provisional one made on the phone */
+    public static boolean experimental(String titleId) {
+        Profile p = of(titleId);
+        return p != null && p.experimental;
+    }
+
+    // SASHIMI LAB: dev.peanuts.lab.Experimental, called by name so Profile compiles without it (the JVM tests compile Profile.java on its own); 0 and "" without it.
+    // The methods are looked up once: all() runs often
+    private static java.lang.reflect.Method labGenerationM, labRowsM;
+    private static boolean labLooked;
+
+    private static void labLook() {
+        if (labLooked) return;
+        labLooked = true;
+        try {
+            Class<?> c = Class.forName("dev.peanuts.lab.Experimental");
+            labGenerationM = c.getMethod("generation");
+            labRowsM = c.getMethod("rows");
+        } catch (Throwable e) { labGenerationM = null; labRowsM = null; }
+    }
+
+    private static long labGeneration() {
+        labLook();
+        try { return labGenerationM == null ? 0 : (Long) labGenerationM.invoke(null); }
+        catch (Throwable e) { return 0; }
+    }
+
+    private static String labRows() {
+        labLook();
+        try { return labRowsM == null ? "" : (String) labRowsM.invoke(null); }
+        catch (Throwable e) { return ""; }
     }
 
     // PEANUTS begin: the build kit index (dev.peanuts.build.Kits.index), called by name so Profile compiles without Peanuts' classes (its JVM tests)

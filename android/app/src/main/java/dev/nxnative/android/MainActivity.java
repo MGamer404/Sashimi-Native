@@ -679,7 +679,8 @@ public final class MainActivity extends Activity {
         c.addView(name, np);
         GameMeta.loadControl(new File(g.gameDir), Edition.control(this, g), m -> { if (m.icon != null) Ui.tileIcon(tile, m.icon); });   // with the edition switch on, program 1's icon
         boolean other = Profile.of(g.titleId) == null;   // no profile in this APK: it cannot run here (Profile.missing says why)
-        TextView st = other ? Ui.status(this, getString(R.string.not_supported_yet), R.color.bn_danger) : Ui.status(this, "Checking\u2026", R.color.bn_text_2);   // PEANUTS: shared unsupported-game label
+        boolean exp = Profile.experimental(g.titleId);   // SASHIMI LAB: a provisional profile made on this phone (Experimental)
+        TextView st = other ? Ui.status(this, getString(R.string.not_supported_yet), R.color.bn_danger) : exp ? Ui.status(this, getString(R.string.lab_experimental), R.color.bn_accent) : Ui.status(this, "Checking\u2026", R.color.bn_text_2);   // PEANUTS: shared unsupported-game label
         st.setTextSize(12);
         st.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams sp = Ui.wrap();
@@ -698,6 +699,12 @@ public final class MainActivity extends Activity {
         // The action a state needs (check sets its label and click); it is never shown as a button: the state chip runs it
         Ui.Action act = Ui.action(this, 0, "", Ui.Kind.PRIMARY, v -> launch(g));
         check(g, st, act, c);
+        if (exp) {   // SASHIMI LAB: what Experimental means, behind a badge
+            TextView w = Ui.warnChip(this, "Why?", getString(R.string.lab_experimental), getString(R.string.lab_experimental_why));
+            LinearLayout.LayoutParams wl = Ui.wrap();
+            wl.topMargin = dp(8);
+            c.addView(w, wl);
+        }
         return c;
     }
 
@@ -828,6 +835,7 @@ public final class MainActivity extends Activity {
                 else if (problem.playable) { Ui.status(st, "Ready · updating shaders", R.color.bn_leaf); updating.put(st, g); updateTick(); }   // the count follows (updateTick)
                 else if (problem.legacy) Ui.status(st, "Ready · shaders need one update", R.color.bn_accent);
                 else Ui.status(st, problem.label, problem.prepare || problem.anyway ? R.color.bn_accent : R.color.bn_danger);
+                if (Profile.experimental(g.titleId)) Ui.status(st, getString(R.string.lab_experimental), R.color.bn_accent);   // SASHIMI LAB: an experimental game's tile keeps the Experimental label
                 if (problem != null && !problem.playable && !problem.legacy && (!problem.reason.isEmpty() || !problem.detail.isEmpty())) {   // why, and what the chip does, behind a badge
                     TextView why = Ui.warnChip(this, "Why?", problem.label, problem.reason);
                     why.setOnClickListener(v -> Ui.explain(this, problem.label, problem.reason.isEmpty() ? problem.label : problem.reason, problem.detail).setPositiveButton("OK", null).show());
@@ -962,6 +970,8 @@ public final class MainActivity extends Activity {
         info.text.setTextSize(12);
         Ui.add(content, info, 8);
         Ui.add(content, Ui.divider(this), 12, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        if (Profile.experimental(g.titleId))   // SASHIMI LAB: the provisional profile made on this phone goes; the next Try starts again
+            Ui.add(content, Ui.button(this, "Forget experimental profile", Ui.Kind.SOFT, v -> dev.peanuts.lab.LabBuild.forget(this, g.titleId)), 12, Ui.wrap());
         Ui.add(content, Ui.button(this, "Remove from list", Ui.Kind.DANGER, v -> { page(false); confirmRemove(g); }), 12, Ui.wrap());
     }
 
@@ -1238,6 +1248,12 @@ public final class MainActivity extends Activity {
     private void added(List<Pick> picks, boolean single) {
         if (single) {
             Pick k = picks.get(0);
+            if (k.unsupported) {   // SASHIMI LAB: a game with no profile here goes on the list too (its tile says Not supported yet; its page can try it)
+                addUnsupported(k.game, k.id, k.name);
+                refresh();
+                Toast.makeText(this, k.name + " is on your list as not supported yet. " + k.error, Toast.LENGTH_LONG).show();
+                return;
+            }
             if (k.error != null) {
                 if (k.plain != null) Ui.explain(this, "Cannot use this NSP", k.plain, k.error).setPositiveButton("OK", null).show();
                 else error(k.error);
@@ -1268,7 +1284,7 @@ public final class MainActivity extends Activity {
         }
         List<String> ok = new ArrayList<>(), unsupported = new ArrayList<>(), prepare = new ArrayList<>(), noPack = new ArrayList<>(), failed = new ArrayList<>(), twice = new ArrayList<>();
         for (Pick k : picks) {
-            if (k.unsupported) { unsupported.add(k.game.getName() + " (" + k.id + ")"); continue; }
+            if (k.unsupported) { addUnsupported(k.game, k.id, k.name); unsupported.add(k.game.getName() + " (" + k.id + ")"); continue; }   // SASHIMI LAB: on the list too, as Not supported yet
             if (k.error != null) { failed.add(k.plain != null ? k.game.getName() + ": " + k.plain : k.error); continue; }
             if (k.pack != null) {
                 String err = add(k.game, k.id, k.pack.dir, null);
@@ -1335,6 +1351,11 @@ public final class MainActivity extends Activity {
         Game g = Game.put(this, new Game(id, p == null ? id : p.name, game.getPath(), AppStorage.pack(this, id).getPath()));
         refresh();
         return g;
+    }
+
+    /** SASHIMI LAB: a game this app has no profile of goes on the list (no pack: its tile says Not supported yet, its page can try it), as cardFor makes a card */
+    private void addUnsupported(File game, String id, String name) {
+        Game.put(this, new Game(id, name == null || name.isEmpty() ? id : name, game.getPath(), AppStorage.pack(this, id).getPath()));
     }
 
     /** Prepare's "Use an existing pack…": the picked pack folder becomes the game's (addWithPack; remembered for this title like a pack picked in Folders) */

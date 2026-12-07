@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="not_supported_yet">Not Supported Yet</string> <!-- PEANUTS: the shared library and Prepare label -->
+    <string name="lab_experimental">Experimental</string>   <!-- SASHIMI LAB: a provisional profile made on this phone -->
+    <string name="lab_experimental_why">Made on this phone from guesses. It may not start or may need fixes.</string>   <!-- SASHIMI LAB -->
+
     <!-- Resolution, Upscaling quality and Graphics quality (a game whose profile has a render_cfg row: Game settings and the in-game panel; Profile.renderOutLabel,
          Profile.renderPctLabel, Profile.renderRestartNote) -->
     <string name="render_res_title">Resolution</string>

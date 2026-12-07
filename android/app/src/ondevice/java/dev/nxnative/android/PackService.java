@@ -34,6 +34,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import dev.peanuts.build.BuildMemory;   // PEANUTS
+import dev.peanuts.lab.Experimental;   // SASHIMI LAB
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -647,11 +648,75 @@ public final class PackService extends Service {
         }
     }
 
+    // SASHIMI LAB: an experimental job (dev.peanuts.lab, LAB-DESIGN.md): its title's folder is the provisional profile in the app's storage. Any other job is unchanged.
+    private static boolean labJob(String titleId) {
+        File d = titleId == null || Experimental.root() == null ? null : Experimental.dir(titleId);
+        return d != null && d.isDirectory();
+    }
+
+    /** SASHIMI LAB: a title's profile folder: the APK's dm/games/<title ID>, or the provisional one for an experimental job */
+    static File profileDirOf(String titleId) throws IOException {
+        return labJob(titleId) ? Experimental.dir(titleId) : new File(PackNative.repo(), "dm/games/" + titleId);
+    }
+
+    /** SASHIMI LAB: a file of profileDirOf(titleId) (the shader tables, game.tsv) */
+    static File profileFile(String titleId, String name) throws IOException { return new File(profileDirOf(titleId), name); }
+
+    /** SASHIMI LAB: null when the step went well, else the sentence for the player from lab.tsv's why (or the fallback) */
+    private static String labWhy(String titleId, boolean ok, String fallback) {
+        if (ok) return null;
+        String why = Experimental.lab(titleId).get(Experimental.K_WHY);
+        return why == null || why.isEmpty() ? fallback : why;
+    }
+
+    /** SASHIMI LAB: the survey of an experimental title with no provisional profile yet (scripts/lab_profile.py survey); null when it went well */
+    private String labSurvey(Job j) throws IOException {
+        String titleId = j.titleId();
+        String ver;   // "" before identify gave one
+        try { ver = new org.json.JSONObject(j.json()).has("version") ? String.valueOf(j.version()) : ""; } catch (org.json.JSONException e) { ver = ""; }
+        File log = new File(new File(j.dir(), "logs"), "lab.log");
+        new File(j.dir(), "logs").mkdirs();
+        PackEngine.setenv("DM_GAMES_DIR", Experimental.root().getPath());
+        int code = engine.run("scripts/lab_profile.py", new String[] {"survey", j.dump().getPath(), ver, Experimental.root().getPath(), titleId, j.name()}, log.getPath());
+        stepLog(j, "lab: the survey ended with code " + code);
+        String why = labWhy(titleId, code == 0 && Experimental.V_OK.equals(Experimental.lab(titleId).get(Experimental.K_VERDICT)),
+                "The app could not make a guess for this game, so it cannot be tried.");
+        Experimental.touch();
+        Profile.reset();
+        return why;
+    }
+
+    /** SASHIMI LAB: the split's tables into the provisional profile (scripts/lab_profile.py finish); null when it went well */
+    private String labFinish(Job j) throws IOException {
+        String titleId = j.titleId();
+        File log = new File(new File(j.dir(), "logs"), "lab.log");
+        new File(j.dir(), "logs").mkdirs();
+        PackEngine.setenv("DM_GAMES_DIR", Experimental.root().getPath());
+        int code = engine.run("scripts/lab_profile.py", new String[] {"finish", Experimental.root().getPath(), titleId, new File(j.dir(), "split").getPath()}, log.getPath());
+        stepLog(j, "lab: the finish ended with code " + code);
+        String why = labWhy(titleId, code == 0 && Experimental.S_READY.equals(Experimental.lab(titleId).get(Experimental.K_STATE)),
+                "The app found no shaders this game can use, so it cannot be tried.");
+        Experimental.touch();
+        Profile.reset();
+        return why;
+    }
+
     private void work() {
         Job j = job;
         StorageScan.ReuseLock caches = StorageScan.reuseLock(getNoBackupFilesDir(), j.titleId(), true);   // PEANUTS: the game's build caches are this job's while it runs: Settings › Storage deletes them only before or after (issue #120)
         wake.acquire(7 * 3600_000L);
         try {
+            boolean lab = labJob(j.titleId());   // SASHIMI LAB
+            // SASHIMI LAB: no provisional profile yet: the survey makes it, and the gate below then finds the game (a verdict other than ok stops the job with its sentence)
+            if (lab && !Experimental.has(j.titleId())) {
+                String why = labSurvey(j);
+                if (why != null) {
+                    stepLog(j, "not started: " + why);
+                    j.fail(PrepareText.notIncluded(why));
+                    save(j, true);
+                    return;
+                }
+            }
             // A job of a game this app version does not include (a job.json an APK with its profile made: the launcher remembers it across installs): its steps would
             // run with no profile in tools.zip and stop at an error no one can act on. One sentence instead, and no Retry (the card shows none for FIX_NONE)
             String missing = Profile.missing(j.titleId(), j.name());
@@ -673,7 +738,13 @@ public final class PackService extends Service {
             j.state("running", null, null);
             save(j, true);
             RewriteBeside.stopLeftover(besidePid(j));   // PEANUTS: a rewrite an earlier packer process left running
-            if (dev.peanuts.build.Kits.remote()) dev.peanuts.build.Kits.place(this, PackNative.repo(), j.titleId());   // PEANUTS: a remote APK's build kit, over the game's folder of the unpacked tools
+            // SASHIMI LAB: an experimental job takes no build kit (its profile is the provisional one, made on the phone)
+            if (dev.peanuts.build.Kits.remote() && !lab) dev.peanuts.build.Kits.place(this, PackNative.repo(), j.titleId());   // PEANUTS: a remote APK's build kit, over the game's folder of the unpacked tools
+            // SASHIMI LAB: a survey that stopped after the split was recorded done (a resumed job): the finish runs before the shaders step needs the tables
+            if (lab && "done".equals(j.stepState("split")) && !Experimental.ready(j.titleId())) {
+                String why = labFinish(j);
+                if (why != null) { stepLog(j, "failed: " + why); j.fail(PrepareText.notIncluded(why)); save(j, true); return; }
+            }
             int i;
             while ((i = nextStep(j)) >= 0) {   // PEANUTS: nextStep (the rewrite beside)
                 if (!waitWhileAuto(j)) break;
@@ -712,6 +783,10 @@ public final class PackService extends Service {
                 ranNow.add(s);
                 if (s.equals("rewrite")) j.codeModules(Outputs.codeModules(j.pack()));   // what the pack step and a later check of this step look for
                 save(j, true);
+                if (s.equals("split") && lab) {   // SASHIMI LAB: the split's tables into the provisional profile, before the shaders step reads them
+                    String why = labFinish(j);
+                    if (why != null) { stepLog(j, "failed: " + why); j.fail(PrepareText.notIncluded(why)); save(j, true); break; }
+                }
                 if (s.equals("split")) Job.deleteTree(j.splitScan(this));   // recorded done: the scan results are no longer needed
             }
             if (j.next() < 0) {
@@ -1151,7 +1226,7 @@ public final class PackService extends Service {
                 String empty = emptySplit(j, split);
                 if (empty != null) return empty;
                 // PEANUTS end
-                String bad = j.tryAnyway() ? null : splitMatchesProfile(j, split);
+                String bad = j.tryAnyway() || labJob(j.titleId()) ? null : splitMatchesProfile(j, split);   // SASHIMI LAB: no comparison with the APK's tables for an experimental title
                 if (bad != null) return bad;
                 tool = engine.simulated() ? "dm/gfx/tools/vk_android_build.py" : "dm/peanuts/reuse/shader_reuse.py";   // PEANUTS: vk_android_build.py run by a wrapper that keeps the older library's shaders whose translation is the same (issue #120)
                 argv = new String[] {"--target", "vulkan", new File(split, "pkg").getPath(), lib.getPath()};
@@ -1159,11 +1234,11 @@ public final class PackService extends Service {
                 selected = selection(j);
                 // a split without some of the profile's optional shaders (shader_optional.tsv, splitMatchesProfile): the key list is the map's (or the selection's) other
                 // keys, so vk_android_build.py with DMSH_VK_REQUIRE_ALL=1 neither stops on them nor passes a shader that did not build
-                List<String> absent = j.tryAnyway() || engine.simulated() ? null : ShaderLibs.absentOptional(new File(PackNative.repo(), "dm/games/" + j.titleId()), new File(split, "shader_map.tsv"), j.version());   // PEANUTS: j.version(): also the shaders only another listed version of the game has (ShaderLibs.otherVersionKeys)
+                List<String> absent = j.tryAnyway() || engine.simulated() ? null : ShaderLibs.absentOptional(profileDirOf(j.titleId()), new File(split, "shader_map.tsv"), j.version());   // PEANUTS: j.version(): also the shaders only another listed version of the game has (ShaderLibs.otherVersionKeys)
                 if (absent == null && !j.tryAnyway() && !engine.simulated()) absent = dev.peanuts.build.RuntimeShaderMap.missingRuntime(   // PEANUTS: translate all file-based shaders before internal runtime capture
-                        new File(PackNative.repo(), "dm/games/" + j.titleId() + "/shader_map.tsv"), new File(split, "shader_map.tsv"));   // PEANUTS
+                        profileFile(j.titleId(), "shader_map.tsv"), new File(split, "shader_map.tsv"));   // PEANUTS
                 if (absent != null) {
-                    if (selected == null) selected = new java.util.ArrayList<>(new java.util.TreeSet<>(ShaderLibs.mapKeys(new File(PackNative.repo(), "dm/games/" + j.titleId() + "/shader_map.tsv"))));
+                    if (selected == null) selected = new java.util.ArrayList<>(new java.util.TreeSet<>(ShaderLibs.mapKeys(profileFile(j.titleId(), "shader_map.tsv"))));
                     selected.removeAll(absent);
                     // PEANUTS: the Vulkan builder also expands vertex/pixel pairs from the multi-version profile.
                     File excluded = new File(od, "absent-shaders.tsv");
@@ -1171,7 +1246,7 @@ public final class PackService extends Service {
                     absentFile = excluded.getPath();
                     keysFrom = "shader_map.tsv without " + absent.size() + " absent shaders";   // PEANUTS: optional or boot-generated outputs
                     // PEANUTS begin: a dump of one of the versions the tables are the union of (game.tsv shader_versions): one plain line, in logcat and in the step's log
-                    File prof = new File(PackNative.repo(), "dm/games/" + j.titleId());
+                    File prof = profileDirOf(j.titleId());
                     java.util.Set<String> theirs = ShaderLibs.otherVersionKeys(prof, j.version());
                     theirs.retainAll(absent);
                     if (!theirs.isEmpty()) {
@@ -1264,6 +1339,7 @@ public final class PackService extends Service {
         stepLog(j, s + ": " + mem.why);
         if (j.memLevel() > 0 && (s.equals("split") || s.equals("shaders"))) j.stepNote(s, "slower this time, to use less memory");
         PackEngine.setenv("DM_GAME", j.titleId());
+        PackEngine.setenv("DM_GAMES_DIR", labJob(j.titleId()) ? Experimental.root().getPath() : "");   // SASHIMI LAB: the Python tools find an experimental title's provisional profile here (dm/games/game.py)
         PackEngine.setenv("DM_REWRITE_J", "1");
         PackEngine.setenv("NX_PACK_JOBS", String.valueOf(workers));
         // PEANUTS: the split's J is its process pool, one worker per fast core (CpuCores), the workers nxpack_worker (dm/peanuts/pack_worker, unpacked with the Python home) run
@@ -1281,7 +1357,7 @@ public final class PackService extends Service {
         PackEngine.setenv("DM_SPLIT_SELECTED", s.equals("split") && selection(j) != null ? "1" : "0");
         // the split reads only the files the profile's shader_map.tsv names when the dump's build is the profile's, and keeps that result only when its tables are the
         // profile's; otherwise it scans every file (android/SHADERS.md, Targeted split)
-        PackEngine.setenv("DM_SPLIT_TARGETED", "1");
+        PackEngine.setenv("DM_SPLIT_TARGETED", labJob(j.titleId()) ? "0" : "1");   // SASHIMI LAB: an experimental title's split scans every file (its tables are not the APK's to target)
         // PEANUTS: an Unreal game's shader code archives are decoded by the split itself (ue_ondevice.py; the Mac's NSP script did it before the split): into the app's own storage,
         // Oodle-compressed shaders by the game's own decoder in this title's host library, loaded by a worker process (the probe on the Thor: Octopath Traveler 0, main+0x4f77e10)
         PackEngine.setenv("DM_UE_DECODE", j.ueShaders(this).getPath());
@@ -1434,7 +1510,7 @@ public final class PackService extends Service {
     /** The profile's selected shader keys (ShaderLibs.selection), null when it has no selected set (or the engine is simulated: no repository) */
     private List<String> selection(Job j) throws IOException {
         if (engine.simulated()) return null;
-        return ShaderLibs.selection(new File(PackNative.repo(), "dm/games/" + j.titleId()));
+        return ShaderLibs.selection(profileDirOf(j.titleId()));
     }
 
     /**
@@ -1451,7 +1527,7 @@ public final class PackService extends Service {
         if (engine.simulated()) return null;
         File have = new File(split, "shader_map.tsv");
         try {
-            File want = new File(PackNative.repo(), "dm/games/" + j.titleId() + "/shader_map.tsv");
+            File want = profileFile(j.titleId(), "shader_map.tsv");
             if (tableRows(Files.readAllBytes(want.toPath())).equals(tableRows(Files.readAllBytes(have.toPath())))) return null;   // PEANUTS: without the comment lines (shader_split.py tables_data, upstream's since Banana Native v0.3.22; table_rows before: the header prose changed with the tool's wording on 2026-10-28, and 86 profiles carry the older prose)
             if (ShaderLibs.absentOptional(want.getParentFile(), have, j.version()) != null) return null;   // a registered build that lacks only the profile's optional shaders (the shaders step leaves them out); PEANUTS: j.version(): or only what another listed version of the game has, checked before any message below
             if (dev.peanuts.build.RuntimeShaderMap.missingRuntime(want, have) != null) return null;   // PEANUTS: boot-generated shaders are completed by Build, not missing DLC
@@ -1513,7 +1589,7 @@ public final class PackService extends Service {
     // PEANUTS begin: a profile whose every shader is a GLSLC run-time capture (RuntimeShaderMap.allRuntime); false when its map does not read
     private boolean allRuntime(Job j) {
         try {
-            return dev.peanuts.build.RuntimeShaderMap.allRuntime(new File(PackNative.repo(), "dm/games/" + j.titleId() + "/shader_map.tsv"));
+            return dev.peanuts.build.RuntimeShaderMap.allRuntime(profileFile(j.titleId(), "shader_map.tsv"));
         } catch (IOException | RuntimeException e) {
             return false;
         }
@@ -1526,7 +1602,7 @@ public final class PackService extends Service {
     private String emptySplit(Job j, File split) {
         if (engine.simulated()) return null;
         try {
-            if (!ShaderLibs.mapKeys(new File(split, "shader_map.tsv")).isEmpty() || ShaderLibs.noNvnShaders(new File(PackNative.repo(), "dm/games/" + j.titleId()))) return null;
+            if (!ShaderLibs.mapKeys(new File(split, "shader_map.tsv")).isEmpty() || ShaderLibs.noNvnShaders(profileDirOf(j.titleId()))) return null;
             if (allRuntime(j)) return null;   // every shader of the profile is a run-time capture: none in the game files before Build's capture boot (RuntimeShaders)
         } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
             return null;   // the split's map does not read: splitMatchesProfile says so
@@ -1560,7 +1636,7 @@ public final class PackService extends Service {
     /** null when the tables or the dump cannot be read (the caller then says only what it knows) */
     private static Lack lack(Job j, File splitMap) {
         try {
-            File want = new File(PackNative.repo(), "dm/games/" + j.titleId() + "/shader_map.tsv");
+            File want = profileFile(j.titleId(), "shader_map.tsv");
             Lack l = new Lack();
             l.total = ShaderLibs.mapKeys(want).size();
             l.versions = ShaderLibs.shaderVersions(want.getParentFile());

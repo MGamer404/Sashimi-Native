@@ -2,6 +2,8 @@ package dev.nxnative.android;
 
 import android.view.Surface;
 
+import dev.peanuts.lab.Experimental;   // SASHIMI LAB
+
 /**
  * libnxlaunch.so (src/main/cpp/nxlaunch.c), which forwards to the C interface of libnxhost.so (dm/host/android/input_android.h, dm/gfx/vk_android/vk_android.h).
  * Loaded only in the game and selftest processes, and only one game's pair per process: {@link #load} before any other call (each game has its own host,
@@ -18,7 +20,7 @@ final class Native {
         if (titleId.equals(loaded)) return;
         if (loaded != null) throw new IllegalStateException("this process runs the host of " + loaded + ", not " + titleId);
         String why = Profile.missing(titleId, null);
-        if (why != null) throw new IllegalStateException(why);
+        if (why != null && !Experimental.ready(titleId)) throw new IllegalStateException(why);   // SASHIMI LAB: an experimental game with its provisional profile built
         try {
             // PEANUTS: -PnxGenericHost=true builds one libnxhost.so/libnxlaunch.so for every title instead of a pair per title;
             // the title's own data comes from its profile.bin at start (DM_PROFILE_PATH, dm/host/main.c host_preload), not from which library got loaded.

@@ -16,6 +16,7 @@ import java.util.Collections;
 import java.util.List;
 
 import dev.nxnative.android.BuildConfig;
+import dev.peanuts.lab.Experimental;   // SASHIMI LAB
 
 /** Makes the generic host's per-title APK assets, and the game's pairs from tools.zip, available as ordinary files to the game and pack processes. */
 public final class GenericProfile {
@@ -30,6 +31,7 @@ public final class GenericProfile {
     /** A modded pack can supply its own module list in profile.bin. Its pipeline seed still comes from the APK. */
     public static List<String> envLines(Context c, String titleId, File packDir) throws IOException {
         if (!BuildConfig.NX_GENERIC_HOST || titleId == null || titleId.isEmpty()) return Collections.emptyList();
+        if (Experimental.ready(titleId)) return labLines(c, titleId);   // SASHIMI LAB: an experimental game plays its provisional profile (no seed, no programs)
         File dir = new File(c.getFilesDir(), "peanuts/profiles");
         Files.createDirectories(dir.toPath());
         long installed;
@@ -60,6 +62,31 @@ public final class GenericProfile {
                 "DM_PROFILE_PAIRS=" + (pairs != null && pairs.length() > 0 ? pairs.getPath() : ""),
                 "DM_PROFILE_PROGRAMS=" + (programs != null && programs.length() > 0 ? programs.getPath() : ""));
     }
+
+    /**
+     * SASHIMI LAB: an experimental game's profile.bin and pairs from its provisional folder (Experimental.dir): the pairs made from its shader_pairs.tsv
+     * and pso_pairs.tsv by ProfilePairs.of. The seed and the programs are absent, as they are for a game without them.
+     */
+    private static List<String> labLines(Context c, String titleId) throws IOException {
+        File lab = Experimental.dir(titleId);
+        File dir = new File(c.getFilesDir(), "peanuts/profiles");
+        Files.createDirectories(dir.toPath());
+        File profile;
+        try (InputStream in = new FileInputStream(new File(lab, Experimental.PROFILE_BIN))) {
+            profile = install(in, new File(dir, titleId + ".lab.profile.bin"), 0);
+        }
+        byte[] pairBytes;
+        try (InputStream shader = openOrNull(new File(lab, ProfilePairs.TABLES[0])); InputStream pso = openOrNull(new File(lab, ProfilePairs.TABLES[1]))) {
+            pairBytes = ProfilePairs.of(shader, pso);
+        }
+        File pairs = install(new ByteArrayInputStream(pairBytes), new File(dir, titleId + ".lab.pairs"), 0);
+        return java.util.Arrays.asList("DM_PROFILE_PATH=" + profile.getPath(),
+                "DM_PROFILE_SEED=",
+                "DM_PROFILE_PAIRS=" + (pairs.length() > 0 ? pairs.getPath() : ""),
+                "DM_PROFILE_PROGRAMS=");
+    }
+
+    private static InputStream openOrNull(File f) throws IOException { return f.isFile() ? new FileInputStream(f) : null; }
 
     /**
      * Whether the game plays with the files its build kept from its kit (&lt;pack&gt;/kit/). Not in a bundled app, whose own files are the newer ones whenever it
