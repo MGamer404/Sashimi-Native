@@ -24,7 +24,11 @@ public final class LabBuild {
     private LabBuild() {}
 
     /** Queues the experimental build of the game at dump (its game file). Shows a short plain sentence when it cannot start. */
-    public static void start(Activity a, String titleId, String name, File dump) {
+    public static void start(Activity a, String titleId, String name, File dump) { start(a, titleId, name, dump, null, null); }
+
+    /** The same, for a game a game folder holds (GameSheet): its base file, its newest update and its DLC, as a normal build takes them (null: none) */
+    public static void start(Activity a, String titleId, String name, File base, File update, java.util.List<File> dlcs) {
+        File dump = base;
         String id = titleId.toUpperCase(Locale.ROOT);
         String shown = name == null || name.isEmpty() ? id : name;
         if (!PeanutsPrefs.hasKeys(a)) { Toast.makeText(a, "Add your keys first in Settings › Console, then try it.", Toast.LENGTH_LONG).show(); return; }
@@ -42,7 +46,7 @@ public final class LabBuild {
                 return;
             }
         }
-        BuildRequest r = new BuildRequest(id, shown, dump, null, null, null, null);
+        BuildRequest r = new BuildRequest(id, shown, dump, update, dlcs, null, null);
         r.gameDir = PeanutsPrefs.homeFor(a, dump);
         r.buildDestination = PeanutsPrefs.chosenBuildDir(a, id);
         // "Try it" is the player's own choice (its dialog said what it is), so the untested-version stop is not asked again: buildAnyway

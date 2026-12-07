@@ -396,6 +396,15 @@ public final class GameSheet {
         try { rows(); } finally { Haptics.watch(box); }
     }
 
+    /** SASHIMI LAB: the experimental build of this game, from its base, its newest update and its DLC (dev.peanuts.lab.LabBuild) */
+    private void tryExperimental() {
+        LibraryScanner.Source update = null;
+        for (LibraryScanner.Source u : title.updates) if (update == null || u.version > update.version) update = u;
+        List<File> dlcs = new ArrayList<>();
+        for (LibraryScanner.Source d : title.dlcs) dlcs.add(d.file);
+        dev.peanuts.lab.LabBuild.start(a, title.titleId, title.name, title.base.file, update == null ? null : update.file, dlcs);
+    }
+
     private void rows() {
         if (title == null) {
             PUi.add(box, info("These game files are not in your game folders, so the app cannot list them here. Add the folder they are in under "
@@ -404,6 +413,10 @@ public final class GameSheet {
         }
         if (unknown()) {
             PUi.add(box, info(Upstream.profileMissing(title.titleId, title.name)), 4);
+            if (title.base != null) {   // SASHIMI LAB: a game a game folder holds can be tried anyway, as a listed one can (GameSettings' Try it)
+                PUi.add(box, info("Sashimi Lab can try it anyway: it reads the game's files, guesses its settings and builds it. It is a guess, so the game may not start or may look wrong."), gap());
+                PUi.add(box, PUi.button(a, "Try it (experimental)", PUi.Kind.PRIMARY, Haptics.on(Haptics.Word.HEAVY, v -> tryExperimental())), gap());
+            }
             return;
         }
         Library lib = Library.now();
