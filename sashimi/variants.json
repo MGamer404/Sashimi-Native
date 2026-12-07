@@ -1,0 +1,12 @@
+[
+  {
+    "name": "lab",
+    "title": "Sashimi Lab (all Sashimi changes, plus Try a new game)",
+    "patches": [
+      "updater-own-repo",
+      "like-the-release",
+      "fps-limits-50-55",
+      "frontend-shortcut-picker"
+    ]
+  }
+]

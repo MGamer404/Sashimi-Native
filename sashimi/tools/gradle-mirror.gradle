@@ -1,0 +1,30 @@
+// SASHIMI: a Gradle init script (copied to ~/.gradle/init.d by the workflow; upstream's build files are not touched).
+// Maven Central often answers "429 Too Many Requests" to GitHub's build machines, which cost whole variants. Google keeps a
+// copy of Maven Central; every place the build would use Maven Central is pointed at that copy instead.
+// The copy can lag behind, so the workflow's second attempt sets SASHIMI_NO_MIRROR and uses the original server.
+if (System.getenv('SASHIMI_NO_MIRROR')) {
+    println 'SASHIMI: this attempt uses the original Maven Central'
+    return
+}
+def MIRROR = java.net.URI.create('https://maven-central.storage-download.googleapis.com/maven2/')
+
+def swap = { repositories ->
+    repositories.configureEach { repo ->
+        if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
+            def u = repo.url.toString()
+            if (u.startsWith('https://repo.maven.apache.org/maven2') || u.startsWith('https://repo1.maven.org/maven2')) {
+                repo.url = MIRROR
+            }
+        }
+    }
+}
+
+beforeSettings { settings ->
+    swap(settings.pluginManagement.repositories)
+    swap(settings.dependencyResolutionManagement.repositories)
+}
+allprojects { project ->
+    swap(project.buildscript.repositories)
+    swap(project.repositories)
+}
+println 'SASHIMI: Maven Central is read from Google\'s copy of it'

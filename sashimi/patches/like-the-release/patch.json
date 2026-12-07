@@ -1,0 +1,64 @@
+{
+  "id": "like-the-release",
+  "title": "Behaves like the official release, not like a test build",
+  "description": "Upstream only treats an APK as a release when it is built with the maintainer's own key (-PnxRelease=true), which we cannot do. Without it the app is a test build: debuggable (anyone with adb can read its data), it takes remote-control commands from ANY app on the phone (upstream's own comment in Prefs.adbControl: add a game, import a pack, install a GPU driver), it reads a test file that can redirect updates, and it calls itself <version>-dev. This sets the three places that decide all of that to what the official release has. Signing stays ours.",
+  "assumes": [
+    {
+      "file": "android/app/src/main/java/dev/nxnative/android/Prefs.java",
+      "regex": "AdbControl\\.allowed\\([^;]*\\bNX_RELEASE\\b",
+      "why": "remote control must still be switched off by default through NX_RELEASE"
+    }
+  ],
+  "edits": [
+    {
+      "file": "android/app/build.gradle",
+      "regex": "debuggable\\s+!\\([^)\\n]*\\)",
+      "replace": "debuggable false",
+      "done_if": "debuggable\\s+false\\b"
+    },
+    {
+      "file": "android/app/build.gradle",
+      "regex": "(buildConfigField\\s+'boolean',\\s*'NX_RELEASE',\\s*)\\\"[^\\\"\\n]*\\\"",
+      "replace": "\\1\"true\"",
+      "done_if": "buildConfigField\\s+'boolean',\\s*'NX_RELEASE',\\s*\\\"true\\\""
+    },
+    {
+      "file": "android/app/build.gradle",
+      "regex": "[ \\t]*\\+\\s*\\(nxRelease \\? '' : '-dev'\\)",
+      "replace": "",
+      "done_if": "def nxPeanutsId\\s*=[^\\n]*\\\"peanuts-native-\\$\\{peanutsVersion\\}\\\"(?![^\\n]*-dev)"
+    }
+  ],
+  "verify": [
+    {
+      "type": "badging",
+      "text": "application-debuggable",
+      "present": false,
+      "generic": true,
+      "why": "the app is not debuggable"
+    },
+    {
+      "type": "dex-method-ints",
+      "class": "dev.nxnative.android.Prefs",
+      "method": "adbControl(Landroid/content/Context;)Z",
+      "values": [
+        1
+      ],
+      "generic": true,
+      "why": "remote control from other apps is OFF unless the user switches it on, as in the official release"
+    },
+    {
+      "type": "dex-string",
+      "text": "peanuts-native-{{env:SASHIMI_VERSION}}-dev",
+      "present": false,
+      "generic": true,
+      "why": "the app does not call itself a -dev build"
+    },
+    {
+      "type": "dex-string",
+      "text": "peanuts-native-{{env:SASHIMI_VERSION}}",
+      "generic": true,
+      "why": "the app shows the same version number as upstream"
+    }
+  ]
+}

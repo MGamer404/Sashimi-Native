@@ -162,7 +162,8 @@ final class UpdateCheck {
     private static final Pattern HEX = Pattern.compile("[0-9a-fA-F]{64}");
 
     /** A release tag's version: exactly vX.Y.Z or vX.Y.Z.W (the v optional), each optionally ending in "-&lt;number&gt;", else null (rc tags, names, dates are not releases the updater offers) */
-    static int[] tagVersion(String tag) { return match(TAG, tag); }
+    // SASHIMI LAB: Sashimi Lab releases are tagged lab-vX.Y.Z-N, beside the Sashimi releases (vX.Y.Z-N) in the same repository
+    static int[] tagVersion(String tag) { return match(TAG, tag == null ? null : tag.trim().replaceFirst("^lab-", "")); }
 
     /** The app's own version (versionName): X.Y.Z or X.Y.Z.W, optionally followed by a suffix ("0.1.3", "0.1.11.1", "0.1.1-test"), else null ("0.1-bringup": no update check) */
     static int[] appVersion(String name) { return match(APP, name); }
