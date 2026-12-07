@@ -5,13 +5,13 @@ final class FrameRateCaps {
     static final int GAME_OWNED = -2;
     private FrameRateCaps() {}
 
-    static int[] menu() { return new int[] {GAME_OWNED, 120, 90, 0, 45, 40, 30, 20}; }
+    static int[] menu() { return new int[] {GAME_OWNED, 120, 90, 0, 55, 50, 45, 40, 30, 20}; }
     static boolean contains(int[] values, int value) { for (int v : values) if (v == value) return true; return false; }
 
     static int[] rates(int maximum) {
-        if (maximum >= 120) return new int[] {GAME_OWNED, 120, 90, 0, 45, 40, 30, 20};
-        if (maximum >= 90) return new int[] {GAME_OWNED, 90, 0, 45, 40, 30, 20};
-        return new int[] {GAME_OWNED, 0, 45, 40, 30, 20};
+        if (maximum >= 120) return new int[] {GAME_OWNED, 120, 90, 0, 55, 50, 45, 40, 30, 20};
+        if (maximum >= 90) return new int[] {GAME_OWNED, 90, 0, 55, 50, 45, 40, 30, 20};
+        return new int[] {GAME_OWNED, 0, 55, 50, 45, 40, 30, 20};
     }
 
     static int[] rates(int maximum, int minimum) {
@@ -29,7 +29,7 @@ final class FrameRateCaps {
         if (value == GAME_OWNED) return GAME_OWNED;
         if (maximum >= 120 && value >= 120) return 120;
         if (maximum >= 90 && value >= 90) return 90;
-        return value <= 0 || value >= 60 ? 0 : value >= 45 ? 45 : value >= 40 ? 40 : value >= 30 ? 30 : 20;
+        return value <= 0 || value >= 60 ? 0 : value >= 55 ? 55 : value >= 50 ? 50 : value >= 45 ? 45 : value >= 40 ? 40 : value >= 30 ? 30 : 20;
     }
 
     // PEANUTS begin: which caps a game offers, from its profile alone (Prefs, GameSettings, SidePanel, the stats page and adb all ask here; fps cap audit 2026-11-24)

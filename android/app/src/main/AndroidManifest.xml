@@ -148,5 +148,18 @@
         <provider android:name="dev.peanuts.ui.ThemeStart$Game" android:authorities="${applicationId}.theme.game" android:exported="false" android:initOrder="100" android:process=":game" />
         <provider android:name="dev.peanuts.ui.ThemeStart$Readiness" android:authorities="${applicationId}.theme.readiness" android:exported="false" android:initOrder="100" android:process=":readiness" />
         <!-- PEANUTS end -->
+        <!-- SASHIMI: the screen other apps open to list this app's games (android.intent.action.CREATE_SHORTCUT) -->
+        <activity
+            android:name=".SashimiShortcutPicker"
+            android:label="@string/app_name"
+            android:exported="true"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog">
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

@@ -206,7 +206,7 @@ final class UpdateCheck {
         if (r.assets == null) return null;
         for (Asset a : r.assets) {
             if (a == null || a.name == null || a.url == null) continue;
-            if (!a.name.toLowerCase(Locale.ROOT).endsWith(".apk") || !allowedAsset(a.url, r.source)) continue;
+            if (!a.name.toLowerCase(Locale.ROOT).endsWith("-lab.apk") || !allowedAsset(a.url, r.source)) continue;
             if (BAD_DIGEST.equals(sha256(a.digest))) continue;
             return a;
         }
