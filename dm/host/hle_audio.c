@@ -54,7 +54,26 @@ typedef struct {
 static aout *g_aos[AOMAX];
 static pthread_mutex_t g_aos_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_suspended;
-static aout *ao(const void *g) { aout *a = objmap_get(g); if (!a) die("AudioOut %p was not created by the host", g); return a; }
+// SASHIMI LAB: a game tried on the phone (Torchlight 2, SDK 8.2.0) called an AudioOut function on an output the host had not opened, when single player starts and its intro
+// movie plays, and the host stopped ("AudioOut ... was not created by the host"). Such an output is opened on its first use instead, with the channel count the guest struct's
+// front holds when it is 1 to 8 (2 otherwise); the log names the call, so the open the host missed can be found
+static Result au_open_at(void *g, void *ev, const char *name, const uint8_t *param, void *lr);
+static pthread_mutex_t g_late_lock = PTHREAD_MUTEX_INITIALIZER;
+static aout *ao_at(const void *g, const char *fn) {
+    aout *a = objmap_get(g); if (a) return a;
+    pthread_mutex_lock(&g_late_lock);
+    if (!(a = objmap_get(g))) {
+        void *w = (void *)(uintptr_t)g;
+        uint32_t ch = ((const uint32_t *)g)[1]; if (ch < 1 || ch > 8) ch = 2;
+        uint8_t param[8] = {0}; *(int32_t *)param = RATE; *(uint16_t *)(param + 4) = (uint16_t)ch;
+        LOG("[RED] AudioOut %p was not opened through the host (first call: %s): opened now, %u channels", g, fn, (unsigned)ch);
+        if (au_open_at(w, NULL, "late open", param, NULL)) die("AudioOut %p cannot be opened late", g);
+        a = objmap_get(g);
+    }
+    pthread_mutex_unlock(&g_late_lock);
+    return a;
+}
+#define ao(g) ao_at((g), __func__)
 // the call site as "module+offset"; "host" when the host itself calls (in-process audio renderer)
 static const char *site(void *lr, char *buf, size_t n) {
     module_t *m = lr ? module_of(lr) : NULL;
