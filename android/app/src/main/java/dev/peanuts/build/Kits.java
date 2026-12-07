@@ -270,6 +270,27 @@ public final class Kits {
         return f != null && f.isFile() ? f : null;
     }
 
+    // SASHIMI LAB: a game tried on this phone has no build kit. Its folder (dev.peanuts.lab.Experimental, files/peanuts/experimental/<ID>/) holds the tables
+    // the phone made, and tables() reads them as a kit would be read: a zip with dm/games/<ID>/ paths
+    static File labDir(Context c, String titleId) { return new File(c.getFilesDir(), "peanuts/experimental/" + titleId.toUpperCase(Locale.ROOT)); }
+
+    public static boolean lab(Context c, String titleId) { return titleId != null && !titleId.isEmpty() && labDir(c, titleId).isDirectory(); }
+
+    static InputStream labTables(Context c, String titleId) throws IOException {
+        File d = labDir(c, titleId);
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(b)) {
+            File[] l = d.listFiles();
+            if (l != null) for (File f : l) {
+                if (!f.isFile() || !f.getName().endsWith(".tsv") && !f.getName().endsWith(".py")) continue;
+                z.putNextEntry(new ZipEntry("dm/games/" + d.getName() + "/" + f.getName()));
+                z.write(Files.readAllBytes(f.toPath()));
+                z.closeEntry();
+            }
+        }
+        return new java.io.ByteArrayInputStream(b.toByteArray());
+    }
+
     static File cached(Context c, Kit k) { return new File(dir(c), k.sha256 + ".zip"); }
 
     /**
@@ -292,6 +313,7 @@ public final class Kits {
 
     /** The game's tables as a zip with dm/games/&lt;title ID&gt;/ paths: its cached kit, or the APK's tools.zip in a bundled APK */
     public static InputStream tables(Context c, String titleId) throws IOException {
+        if (lab(c, titleId)) return labTables(c, titleId);
         if (!remote()) return c.getAssets().open("pack/tools.zip");
         File f = kit(c, titleId);
         if (f == null) throw new FileNotFoundException("no build kit for " + titleId + " on this phone");
@@ -305,6 +327,7 @@ public final class Kits {
      */
     public static File fetch(Context c, String titleId, String name, Progress p, Log log) throws IOException {
         if (!remote()) return null;
+        if (lab(c, titleId)) { log.line("build kit: none, " + titleId + " is tried on this phone (its tables are made here)"); return null; }
         if (unchecked(c, titleId).isFile()) { log.line("build kit: a kit file that is not checked (no code, the app's own game.tsv), picked on this phone"); return unchecked(c, titleId); }
         boolean reached = refresh(c, log);
         Kit k = manifest(c).get(titleId);
@@ -713,7 +736,7 @@ public final class Kits {
      * Code comes only with the APK: a kit that holds any .py is refused, and the folder's own patches.py (the APK's tools.zip) stays.
      */
     public static void place(Context c, File repo, String titleId) throws IOException {
-        if (!remote()) return;
+        if (!remote() || lab(c, titleId)) return;
         File kit = kit(c, titleId);
         if (kit == null) throw new IOException("The build kit for this game is not on this phone. Build the game again, so it is downloaded.");
         String prefix = "dm/games/" + titleId + "/";

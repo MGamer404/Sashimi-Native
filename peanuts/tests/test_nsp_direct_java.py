@@ -343,6 +343,7 @@ class NspDirectJavaTests(unittest.TestCase):
                 BUILD / 'Compressed.java',
                 BUILD / 'NspDirect.java',
                 *(UP / f'{n}.java' for n in ('Nup', 'Nsp', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Profile', 'ShaderLibs')),
+                BUILD.parent / 'lab' / 'Experimental.java',   # SASHIMI LAB: DumpLayout looks there for a game tried on this phone
                 stub,
                 runner,
             ]

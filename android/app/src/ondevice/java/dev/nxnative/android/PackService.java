@@ -738,8 +738,8 @@ public final class PackService extends Service {
             j.state("running", null, null);
             save(j, true);
             RewriteBeside.stopLeftover(besidePid(j));   // PEANUTS: a rewrite an earlier packer process left running
-            // SASHIMI LAB: an experimental job takes no build kit (its profile is the provisional one, made on the phone)
-            if (dev.peanuts.build.Kits.remote() && !lab) dev.peanuts.build.Kits.place(this, PackNative.repo(), j.titleId());   // PEANUTS: a remote APK's build kit, over the game's folder of the unpacked tools
+            // SASHIMI LAB: an experimental job takes no build kit (Kits.place skips it: its profile is the provisional one, made on the phone)
+            if (dev.peanuts.build.Kits.remote()) dev.peanuts.build.Kits.place(this, PackNative.repo(), j.titleId());   // PEANUTS: a remote APK's build kit, over the game's folder of the unpacked tools (none for a game tried on this phone: Kits.lab)
             // SASHIMI LAB: a survey that stopped after the split was recorded done (a resumed job): the finish runs before the shaders step needs the tables
             if (lab && "done".equals(j.stepState("split")) && !Experimental.ready(j.titleId())) {
                 String why = labFinish(j);

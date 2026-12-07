@@ -43,7 +43,7 @@ def _split(line):   # Groovy's String.split('\t'): trailing empty fields dropped
 
 
 def _name(s):   # a name in row.tsv and game.tsv: no tabs, line breaks, backslashes or double quotes (build.gradle nxProfiles)
-    return re.sub(r'[\t\r\n\\"]', ' ', str(s))
+    return re.sub(r'[\t\r\n\\]', ' ', str(s).replace('"', ''))
 
 
 def _value(s):   # a lab.tsv value: one line (Experimental.writeLab)
