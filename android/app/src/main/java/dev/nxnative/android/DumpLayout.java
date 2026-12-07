@@ -370,7 +370,7 @@ final class DumpLayout {
         Profile prof = Profile.of(f.titleId);
         // SASHIMI LAB: a game being tried for the first time ("Try it": its folder in Experimental, no row yet) is let through with its newest version that has
         // its code and data; its provisional profile is made from that version by the build's first step (PackService, scripts/lab_profile.py survey)
-        File labDir = prof == null ? dev.peanuts.lab.Experimental.dir(f.titleId) : null;
+        File labDir = prof == null ? Profile.labDir(f.titleId) : null;   // through Profile: the JVM tests compile DumpLayout without dev.peanuts.lab
         boolean lab = labDir != null && labDir.isDirectory();
         if (prof == null && lab) {
             for (int i = have.size() - 1; i >= 0 && f.version < 0; i--) {

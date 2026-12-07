@@ -733,7 +733,7 @@ final class Profile {
 
     // SASHIMI LAB: dev.peanuts.lab.Experimental, called by name so Profile compiles without it (the JVM tests compile Profile.java on its own); 0 and "" without it.
     // The methods are looked up once: all() runs often
-    private static java.lang.reflect.Method labGenerationM, labRowsM;
+    private static java.lang.reflect.Method labGenerationM, labRowsM, labDirM;
     private static boolean labLooked;
 
     private static void labLook() {
@@ -743,7 +743,8 @@ final class Profile {
             Class<?> c = Class.forName("dev.peanuts.lab.Experimental");
             labGenerationM = c.getMethod("generation");
             labRowsM = c.getMethod("rows");
-        } catch (Throwable e) { labGenerationM = null; labRowsM = null; }
+            labDirM = c.getMethod("dir", String.class);
+        } catch (Throwable e) { labGenerationM = null; labRowsM = null; labDirM = null; }
     }
 
     private static long labGeneration() {
@@ -756,6 +757,13 @@ final class Profile {
         labLook();
         try { return labRowsM == null ? "" : (String) labRowsM.invoke(null); }
         catch (Throwable e) { return ""; }
+    }
+
+    /** A game tried on this phone: its folder (Experimental.dir), or null without it (DumpLayout.find) */
+    static java.io.File labDir(String titleId) {
+        labLook();
+        try { return labDirM == null || titleId == null ? null : (java.io.File) labDirM.invoke(null, titleId); }
+        catch (Throwable e) { return null; }
     }
 
     // PEANUTS begin: the build kit index (dev.peanuts.build.Kits.index), called by name so Profile compiles without Peanuts' classes (its JVM tests)

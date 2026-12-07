@@ -161,8 +161,10 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  # The official project's own checks (peanuts/tests, and the tool tests and checks of peanuts/scripts/pr_checks.sh), held against the official
-  # release this branch is based on: only a failure this branch ADDS fails the job (the official release already fails a few tool tests of its own).
+  # The official project's own checks (peanuts/tests, and the tool tests and checks of peanuts/scripts/pr_checks.sh): only a failure this branch ADDS fails
+  # the job (the official release already fails a few tool tests of its own). peanuts/tests are held against the official release; the tool tests against
+  # the commit with Sashimi's own changes (subject "Sashimi: ..."), because some tool tests pin the official frame-rate lists and update source that
+  # those changes replace on purpose (50/55 fps, the updater on this fork). What "Try a new game" adds is held against that commit.
   tests:
     name: Tests (only what this branch makes fail)
     runs-on: ubuntu-24.04
@@ -202,8 +204,13 @@ jobs:
           if [ -n "$new" ]; then
             echo "::error::new test failures:"; for t in $new; do echo "::group::$t"; python "$t" 2>&1 | tail -n 60; echo "::endgroup::"; done; exit 1
           fi
-      - name: Tool tests and checks (peanuts/scripts/pr_checks.sh), against the official release
-        run: sh peanuts/scripts/pr_checks.sh official-base
+      - name: Tool tests and checks (peanuts/scripts/pr_checks.sh), against the commit with Sashimi's own changes
+        run: |
+          set -eu
+          patched=$(git log --format=%H --grep='^Sashimi: ' -n 1 official-base..HEAD)
+          [ -n "$patched" ] || { echo "::error::no commit with Sashimi's own changes (subject 'Sashimi: ...') after the official release"; exit 1; }
+          echo "Sashimi's own changes: $(git log --format='%h %s' -n 1 "$patched")"
+          sh peanuts/scripts/pr_checks.sh "$patched"
 
   sign:
     name: Sign lab

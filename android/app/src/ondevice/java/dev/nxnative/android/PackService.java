@@ -1226,7 +1226,7 @@ public final class PackService extends Service {
                 String empty = emptySplit(j, split);
                 if (empty != null) return empty;
                 // PEANUTS end
-                String bad = j.tryAnyway() || labJob(j.titleId()) ? null : splitMatchesProfile(j, split);   // SASHIMI LAB: no comparison with the APK's tables for an experimental title
+                String bad = labJob(j.titleId()) ? null : j.tryAnyway() ? null : splitMatchesProfile(j, split);   // SASHIMI LAB: no comparison with the APK's tables for an experimental title
                 if (bad != null) return bad;
                 tool = engine.simulated() ? "dm/gfx/tools/vk_android_build.py" : "dm/peanuts/reuse/shader_reuse.py";   // PEANUTS: vk_android_build.py run by a wrapper that keeps the older library's shaders whose translation is the same (issue #120)
                 argv = new String[] {"--target", "vulkan", new File(split, "pkg").getPath(), lib.getPath()};
@@ -1234,7 +1234,8 @@ public final class PackService extends Service {
                 selected = selection(j);
                 // a split without some of the profile's optional shaders (shader_optional.tsv, splitMatchesProfile): the key list is the map's (or the selection's) other
                 // keys, so vk_android_build.py with DMSH_VK_REQUIRE_ALL=1 neither stops on them nor passes a shader that did not build
-                List<String> absent = j.tryAnyway() || engine.simulated() ? null : ShaderLibs.absentOptional(profileDirOf(j.titleId()), new File(split, "shader_map.tsv"), j.version());   // PEANUTS: j.version(): also the shaders only another listed version of the game has (ShaderLibs.otherVersionKeys)
+                List<String> absent = j.tryAnyway() || engine.simulated() ? null : labJob(j.titleId()) ? ShaderLibs.absentOptional(profileDirOf(j.titleId()), new File(split, "shader_map.tsv"), j.version())   // SASHIMI LAB: the tables made on the phone
+                        : ShaderLibs.absentOptional(new File(PackNative.repo(), "dm/games/" + j.titleId()), new File(split, "shader_map.tsv"), j.version());   // PEANUTS: j.version(): also the shaders only another listed version of the game has (ShaderLibs.otherVersionKeys)
                 if (absent == null && !j.tryAnyway() && !engine.simulated()) absent = dev.peanuts.build.RuntimeShaderMap.missingRuntime(   // PEANUTS: translate all file-based shaders before internal runtime capture
                         profileFile(j.titleId(), "shader_map.tsv"), new File(split, "shader_map.tsv"));   // PEANUTS
                 if (absent != null) {
