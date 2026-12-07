@@ -57,7 +57,7 @@ jobs:
           read -r apk_url apk_digest <<< "$line" || true
           if [ -z "$apk_url" ] || [[ ! "$apk_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then echo "::error::the official release $tag has no APK with a checksum"; exit 1; fi
           { echo "tag=$tag"; echo "ver=$ver"; echo "code=$code"; } >> "$GITHUB_OUTPUT"
-          { echo "VER=$ver"; echo "CODE=$code"; echo "APK_URL=$apk_url"; echo "APK_DIGEST=$apk_digest"; } >> "$GITHUB_ENV"
+          { echo "VER=$ver"; echo "CODE=$code"; echo "SASHIMI_VERSION=$ver"; echo "APK_URL=$apk_url"; echo "APK_DIGEST=$apk_digest"; } >> "$GITHUB_ENV"
 
       - name: Free runner disk space
         run: |
