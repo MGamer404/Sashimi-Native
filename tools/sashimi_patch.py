@@ -26,6 +26,9 @@ A patch is a folder  patches/<id>/patch.json  with these parts (all optional exc
               (change every match). `replace` may use \\1 groups. `done_if` matches when the change is already there.
               {"file", "find", "replace"}  `find` is an exact snippet (not a line number) that must
               occur exactly once. If the replacement is already there, the edit is "already-applied".
+              {"file", "append", "done_if"}  adds `append` at the END of the file. It matches nothing upstream wrote, so
+              no rewording upstream can break it; use it where a later setting wins (a Gradle block that overrides
+              an earlier one). `done_if` (a regex, comments ignored) matches when it is already there.
   verify    : checks on the finished APK, read by tools/verify_apk.py.
   jvm_tests : Java tests run on the patched source, by tools/run_jvm_tests.py (CI only).
   {{env:NAME}} inside find / replace / add_files text is filled from the environment variable NAME.
@@ -177,12 +180,24 @@ def lint():
         if not p.get("edits") and not p.get("add_files"):
             problems.append(f"{pid}: no edits and no add_files")
         for i, e in enumerate(p.get("edits", []), 1):
-            need = ("file", "regex", "replace", "done_if") if "regex" in e else ("file", "find", "replace")
+            need = ("file", "regex", "replace", "done_if") if "regex" in e else ("file", "append", "done_if") if "append" in e else ("file", "find", "replace")
             if not all(k in e for k in need):
                 problems.append(f"{pid}: edit {i} needs {', '.join(need)}")
                 continue
             if not safe_rel(e["file"]):
                 problems.append(f"{pid}: edit {i}: unsafe path '{e['file']}'")
+            if "append" in e:
+                try:
+                    rx = re.compile(re.sub(r"\{\{env:\w+\}\}", "x", e["done_if"]), RX)
+                except re.error as err:
+                    problems.append(f"{pid}: edit {i} has a bad regex: {err}")
+                else:
+                    if len(e["done_if"]) < MIN_ANCHOR:
+                        problems.append(f"{pid}: edit {i} done_if is shorter than {MIN_ANCHOR} characters")
+                    if not rx.search(code_view(e["file"], e["append"])):
+                        problems.append(f"{pid}: edit {i}: done_if does not match its own appended text, so it would be added again on every run")
+                owner.setdefault(norm(e["file"]), set()).add(pid)
+                continue
             anchor = e.get("regex", e.get("find"))
             if len(anchor) < MIN_ANCHOR:
                 problems.append(f"{pid}: edit {i} anchor is shorter than {MIN_ANCHOR} characters")
@@ -318,7 +333,10 @@ class Run:
             t = self.original(e["file"])
             if t is None:
                 return False
-            if "regex" in e:
+            if "append" in e:
+                if not re.search(expand(e["done_if"], as_regex=True), code_view(e["file"], t), RX):
+                    return False
+            elif "regex" in e:
                 if not edit_state(e["file"], e, t, expand(e["done_if"], as_regex=True))[1]:
                     return False
             elif not self._is_done(expand(e["find"]), expand(e["replace"]), t):
@@ -360,9 +378,7 @@ class Run:
             return staged[rel] if rel in staged else self.get(rel)
 
         for i, e in enumerate(patch.get("edits", []), 1):
-            f, rep = e["file"], expand(e["replace"])
-            rx = e.get("regex")
-            find = rx if rx else expand(e["find"])
+            f = e["file"]
             self.check_path(f)
             tag = f"edit {i} ({f})"
             t = cur(f)
@@ -370,6 +386,18 @@ class Run:
                 entry["edits"].append({"n": i, "file": f, "result": "file-missing"})
                 self.fail(entry, pid, f"{tag}: file not found")
                 continue
+            if "append" in e:
+                if re.search(expand(e["done_if"], as_regex=True), code_view(f, t), RX):
+                    res = "already-applied"
+                else:
+                    staged[f] = t.rstrip("\r\n") + "\n\n" + expand(e["append"]).strip("\n") + "\n"
+                    res = "applied"
+                entry["edits"].append({"n": i, "file": f, "result": res})
+                self.say(pid, f"{tag}: " + ("ok (added at the end)" if res == "applied" else "already there"))
+                continue
+            rep = expand(e["replace"])
+            rx = e.get("regex")
+            find = rx if rx else expand(e["find"])
             if rx:
                 expect = e.get("expect", 1)
                 n, done = edit_state(f, e, t, expand(e["done_if"], as_regex=True))

@@ -17,6 +17,7 @@ Check types (in patch.json "verify"):
 patches/_baseline.json may have "verify" checks too: they hold for every variant.
 Options on a check:
   "present": false   the marker must be ABSENT when the patch is in the variant (and present when it is not)
+  "exact": true      (dex-string) the text is a WHOLE string of the app's code, not only part of a longer one
   "generic": true    the check does not depend on OUR code, so it also holds when upstream built the feature itself.
                      When the patch tool reported "upstream-has-it" for a patch (--report), only its generic checks run.
 
@@ -178,7 +179,18 @@ def main():
         if t == "dex-class":
             return ("L" + c["class"].replace(".", "/") + ";").encode() in dex
         if t == "dex-string":
-            return expand(c["text"]).encode("utf-8") in dex
+            s = expand(c["text"])
+            if c.get("exact"):
+                # a whole string of the dex string table: its length (ULEB128, in UTF-16 units), the text, a closing 0 byte,
+                # so "peanuts-native-1.0" does not pass for "peanuts-native-1.0-test"
+                n, size = len(s.encode("utf-16-le")) // 2, b""
+                while True:
+                    size += bytes([(n & 0x7F) | (0x80 if n > 0x7F else 0)])
+                    n >>= 7
+                    if not n:
+                        break
+                return size + s.encode("utf-8") + b"\x00" in dex
+            return s.encode("utf-8") in dex
         if t == "dex-method-ints":
             have = method_values(c["class"], c["method"])
             return all(v in have for v in c["values"])

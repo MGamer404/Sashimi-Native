@@ -57,6 +57,19 @@ def snap(d):
     return {p.relative_to(d).as_posix(): p.read_bytes() for p in d.rglob("*") if p.is_file()}
 
 
+def like_release(gr):
+    """build.gradle ends with our block, and the block sets all three release settings (Gradle keeps the LAST value set)"""
+    i = gr.rfind(b"def sashimiLikeTheRelease")
+    tail = gr[i:] if i >= 0 else b""
+    return (i >= 0 and gr.count(b"def sashimiLikeTheRelease") == 1 and b"buildConfigField 'boolean', 'NX_RELEASE', 'true'" in tail
+            and b"release { debuggable false }" in tail and b"'NX_PEANUTS_ID'" in tail and b"nxPeanutsId.endsWith('-dev')" in tail
+            and tail.rstrip().endswith(b"}") and b"\nandroid {" in tail)
+
+
+def up_file(upstream, rel):
+    return (Path(upstream) / rel).read_bytes()
+
+
 def edit(d, rel, old, new):
     p = d / rel
     b = p.read_bytes()
@@ -277,11 +290,19 @@ def main():
     # ---- 15. every variant behaves like the official release (not debuggable, no open remote control, no -dev), and upstream doing part of it is fine
     for v in VARIANTS:
         gr = results[v]["android/app/build.gradle"]
-        check(f"{v}: built like the release", b"debuggable false" in gr and b"'NX_RELEASE', \"true\"" in gr and b"(nxRelease ? '' : '-dev')" not in gr and b"debuggable !(nxLive || nxRelease)" not in gr)
+        check(f"{v}: built like the release (our block is the last thing in build.gradle and sets all three)", like_release(gr))
+        check(f"{v}: upstream's own lines in build.gradle are left as they were", gr.startswith(up_file(up, "android/app/build.gradle").rstrip(b"\r\n")))
     d = fresh(up); edit(d, "android/app/build.gradle", "debuggable !(nxLive || nxRelease)", "debuggable false")
     r = run(d, "standard")
     gr = (d / "android/app/build.gradle").read_bytes()
-    check("upstream already turned debuggable off: the OTHER release settings are still applied", r.returncode == 0 and b"'NX_RELEASE', \"true\"" in gr and NEWFILE in snap(d), r.stdout)
+    check("upstream already turned debuggable off: the OTHER release settings are still applied", r.returncode == 0 and like_release(gr) and NEWFILE in snap(d), r.stdout)
+    d = fresh(up); run(d, "standard"); once = (d / "android/app/build.gradle").read_bytes()
+    r = run(d, "standard")
+    check("running twice adds the block once", r.returncode == 0 and (d / "android/app/build.gradle").read_bytes() == once and once.count(b"def sashimiLikeTheRelease") == 1, r.stdout)
+    d = fresh(up); edit(d, "android/app/build.gradle", "def nxPeanutsId", "def nxAppTag")
+    check("the variable holding the app's own name was renamed: every variant stops (our block reads it)", all(run(fresh_from(d), v).returncode == 2 for v in VARIANTS))
+    d = fresh(up); edit(d, "android/app/build.gradle", "'NX_PEANUTS_ID'", "'NX_APP_TAG'")
+    check("the BuildConfig field for the app's own name was renamed: every variant stops", all(run(fresh_from(d), v).returncode == 2 for v in VARIANTS))
     d = fresh(up); edit(d, J + "Prefs.java", "AdbControl.allowed(BuildConfig.NX_PLAY || BuildConfig.NX_RELEASE,", "AdbControl.allowed(BuildConfig.NX_PLAY,")
     rs = {v: run(fresh_from(d), v) for v in VARIANTS}
     check("remote-control gate changed upstream: every variant stops", all(x.returncode == 2 for x in rs.values()) and "remote control" in rs["standard"].stdout)
@@ -309,7 +330,7 @@ def main():
     future("upstream adds values to the stored lists", [(PR, "PACE_CAPS = {0, 45, 40, 30, 20};", "PACE_CAPS = {0, 45, 40, 30, 20, 15};"), (RC, '"30", "20"};', '"30", "20", "15"};')],
            lambda o: "{0, 45, 40, 30, 20, 15, 55, 50}" in o[PR] and '"20", "15", "55", "50"}' in o[RC])
     future("upstream reformats a list", [(FR, "return new int[] {GAME_OWNED, 0, 45, 40, 30, 20};", "return new int[] {GAME_OWNED,0,45,40,30,20 };")],
-           lambda o: "GAME_OWNED,0,55, 50, 45, 40, 30, 20}" in o[FR])
+           lambda o: "GAME_OWNED,0,55, 50, 45,40,30,20 }" in o[FR])
     future("upstream writes a comment about our spots", [(PR, "static final int[] PACE_CAPS", "// was: PACE_CAPS = {0, 45}; v >= 45 ? 45 : 50 55\n    static final int[] PACE_CAPS")],
            lambda o: "{0, 45, 40, 30, 20, 55, 50}" in o[PR] and "// was: PACE_CAPS = {0, 45}; v >= 45 ? 45 : 50 55" in o[PR])
     future("upstream renames its repository", [(UD, '"igawa6/peanuts-native"', '"someone-else/peanuts"')],
@@ -317,13 +338,47 @@ def main():
     future("upstream rewrites the line that picks the APK", [(UC, 'if (!a.name.toLowerCase(Locale.ROOT).endsWith(".apk") || !allowedAsset(a.url, r.source)) continue;', 'String n = a.name.toLowerCase(Locale.ROOT);\n            if (!n.endsWith(".apk") || n.contains("debug") || !allowedAsset(a.url, r.source)) continue;')],
            lambda o: 'n.endsWith("-standard.apk") || n.contains("debug")' in o[UC])
     future("upstream changes when it is debuggable", [(G, "debuggable !(nxLive || nxRelease)", "debuggable !(nxLive || nxRelease || nxNightly)")],
-           lambda o: "debuggable false" in o[G])
+           lambda o: like_release(o[G].encode()))
+    future("upstream shortens the debuggable line to a single name (what v0.2.0-1 did)", [(G, "debuggable !(nxLive || nxRelease)", "debuggable !nxRelease")],
+           lambda o: like_release(o[G].encode()))
+    future("upstream moves debuggable into a variable", [(G, "debuggable !(nxLive || nxRelease)", "debuggable isDebuggableBuild()")],
+           lambda o: like_release(o[G].encode()))
+    future("upstream drops the debuggable line", [(G, "debuggable !(nxLive || nxRelease)", "")],
+           lambda o: like_release(o[G].encode()))
+    future("upstream rewrites the release switch's BuildConfig line", [(G, "buildConfigField 'boolean', 'NX_RELEASE', \"$nxRelease\"", "buildConfigField('boolean', 'NX_RELEASE', String.valueOf(nxRelease || nxNightly))")],
+           lambda o: like_release(o[G].encode()))
+    future("upstream rewrites how the -dev name is made", [(G, "+ (nxRelease ? '' : '-dev')", "+ (!nxRelease ? '-dev' : '')")],
+           lambda o: like_release(o[G].encode()))
+    future("upstream adds code at the end of build.gradle", [(G, "    // PEANUTS end\n}", "    // PEANUTS end\n}\ntasks.register('hello') { doLast { println 'hi' } }")],
+           lambda o: like_release(o[G].encode()) and "tasks.register('hello')" in o[G])
     future("upstream reorders the launch entry's attributes", [(M, 'android:targetActivity=".FrontendLaunch"\n            android:exported="true" />\n        <!-- A .nup', 'android:exported="true"\n            android:targetActivity=".FrontendLaunch" />\n        <!-- A .nup')],
            lambda o: "SashimiShortcutPicker" in o[M])
     future("upstream renames parameters in the host's limiter", [("dm/host/hle_fpslock.c", "void nxhost_fps_limit_set(int fps) { atomic_store(&g_fps_limit, fps > 0 ? fps : 0);", "void nxhost_fps_limit_set(int hz) { atomic_store(&g_fps_limit, hz > 0 ? hz : 0);")],
            lambda o: "55, 50, 45" in o[FR])
     future("upstream changes its settings pickers' code around the menu", [(J + "GameSettings.java", "int[] choices = FrameRateCaps.menu(), allowed = Prefs.paceCaps(g.titleId);", "int[] choices = FrameRateCaps.menu();\n            int[] allowed = Prefs.paceCaps(g.titleId);")],
            lambda o: "55, 50, 45" in o[FR])
+    # hardened after v0.2.0-1 (a rule that matched upstream's exact wording broke): each of these used to stop the build
+    NORM = "return value <= 0 || value >= 60 ? 0 : value >= 45 ? 45 : value >= 40 ? 40 : value >= 30 ? 30 : 20;"
+    future("upstream adds a value after 20 in the frame-limit lists", [(FR, "{GAME_OWNED, 0, 45, 40, 30, 20}", "{GAME_OWNED, 0, 45, 40, 30, 20, 15}")],
+           lambda o: "{GAME_OWNED, 0, 55, 50, 45, 40, 30, 20, 15}" in o[FR] and "{0, 120, 90, 60, 45, 40, 30, 20, 15}" in o[FR])
+    future("upstream adds a value between 45 and 20 in the frame-limit lists", [(FR, "{GAME_OWNED, 0, 45, 40, 30, 20}", "{GAME_OWNED, 0, 45, 40, 35, 30, 20}")],
+           lambda o: "{GAME_OWNED, 0, 55, 50, 45, 40, 35, 30, 20}" in o[FR])
+    future("upstream adds another frame-limit list (one more screen-rate step)", [(FR, "        return new int[] {GAME_OWNED, 0, 45, 40, 30, 20};", "        if (maximum >= 72) return new int[] {GAME_OWNED, 72, 0, 45, 40, 30, 20};\n        return new int[] {GAME_OWNED, 0, 45, 40, 30, 20};")],
+           lambda o: "{GAME_OWNED, 72, 0, 55, 50, 45, 40, 30, 20}" in o[FR] and "{GAME_OWNED, 0, 55, 50, 45, 40, 30, 20}" in o[FR])
+    future("upstream renames the variable in the rounding line", [(FR, NORM, NORM.replace("value", "fps"))],
+           lambda o: "fps >= 55 ? 55 : fps >= 50 ? 50 : fps >= 45 ? 45 :" in o[FR])
+    future("upstream renames the variable in paceOf", [(PR, "static int paceOf(int v) { return v <= 0 || v >= 60 ? 0 : v >= 45 ? 45 :", "static int paceOf(int rate) { return rate <= 0 || rate >= 60 ? 0 : rate >= 45 ? 45 :")],
+           lambda o: "rate >= 55 ? 55 : rate >= 50 ? 50 : rate >= 45 ? 45 :" in o[PR])
+    future("upstream logs in the host's limiter before storing", [("dm/host/hle_fpslock.c", "void nxhost_fps_limit_set(int fps) { atomic_store(", "void nxhost_fps_limit_set(int fps) { LOG(\"limit %d\", fps); atomic_store(")],
+           lambda o: "55, 50, 45" in o[FR])
+    future("upstream writes the class name before limitRate", [(J + "GameActivity.java", '"DM_FPS_LIMIT=" + limitRate(', '"DM_FPS_LIMIT=" + FrameRateCaps.limitRate(')],
+           lambda o: "55, 50, 45" in o[FR])
+    future("upstream turns round the app-id check", [(UD, 'BuildConfig.APPLICATION_ID.equals("dev.nxnative.android.peanuts")', '"dev.nxnative.android.peanuts".equals(BuildConfig.APPLICATION_ID)')],
+           lambda o: '"dev.nxnative.android.sashimi".equals(BuildConfig.APPLICATION_ID)' in o[UD] and '"dev.nxnative.android.peanuts"' not in o[UD])
+    future("upstream checks for .apk in a second place", [(UC, 'if (!a.name.toLowerCase(Locale.ROOT).endsWith(".apk")', 'if (a.name.endsWith(".apk") && a.size == 0) continue;\n            if (!a.name.toLowerCase(Locale.ROOT).endsWith(".apk")')],
+           lambda o: '.endsWith(".apk")' not in o[UC] and o[UC].count('.endsWith("-standard.apk")') == 2)
+    future("upstream reads title_id through a constant", [(J + "FrontendLaunch.java", 'getStringExtra("title_id")', 'getStringExtra(EXTRA_TITLE)'), (J + "FrontendLaunch.java", "public final class FrontendLaunch extends Activity {", 'public final class FrontendLaunch extends Activity {\n    static final String EXTRA_TITLE = "title_id";')],
+           lambda o: "SashimiShortcutPicker" in o[M])
 
     # ---- 16. the APK checker reads real values from apkanalyzer's listing (sample taken from a real built APK), not line numbers
     sys.path.insert(0, str(ROOT / "tools"))

@@ -29,8 +29,8 @@
     },
     {
       "file": "android/app/src/main/java/dev/nxnative/android/FrontendLaunch.java",
-      "regex": "getStringExtra\\(\"title_id\"\\)",
-      "why": "the launch entry must still take the game as the extra title_id"
+      "regex": "\\\"title_id\\\"",
+      "why": "the launch entry must still take the game as the extra \"title_id\" (the shortcut passes it under that name)"
     }
   ],
   "verify": [

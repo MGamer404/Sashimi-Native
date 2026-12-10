@@ -15,7 +15,7 @@
     },
     {
       "file": "android/app/src/main/java/dev/nxnative/android/Updater.java",
-      "regex": "UpdateCheck\\.github\\(PEANUTS_REPO\\)",
+      "regex": "UpdateCheck\\s*\\.\\s*github\\s*\\(\\s*PEANUTS_REPO\\b",
       "why": "the updater must still build its source from PEANUTS_REPO"
     }
   ],
@@ -28,15 +28,17 @@
     },
     {
       "file": "android/app/src/main/java/dev/nxnative/android/Updater.java",
-      "regex": "APPLICATION_ID\\.equals\\(\"dev\\.nxnative\\.android\\.peanuts\"\\)",
-      "replace": "APPLICATION_ID.equals(\"dev.nxnative.android.{{env:SASHIMI_APP_ID}}\")",
-      "done_if": "APPLICATION_ID\\.equals\\(\"dev\\.nxnative\\.android\\.{{env:SASHIMI_APP_ID}}\"\\)"
+      "regex": "\\\"dev\\.nxnative\\.android\\.peanuts\\\"",
+      "replace": "\"dev.nxnative.android.{{env:SASHIMI_APP_ID}}\"",
+      "done_if": "\\\"dev\\.nxnative\\.android\\.{{env:SASHIMI_APP_ID}}\\\"",
+      "expect": "1+"
     },
     {
       "file": "android/app/src/main/java/dev/nxnative/android/UpdateCheck.java",
-      "regex": "\\.endsWith\\(\"\\.apk\"\\)",
+      "regex": "\\.endsWith\\(\\s*\\\"\\.apk\\\"\\s*\\)",
       "replace": ".endsWith(\"-{{env:SASHIMI_VARIANT}}.apk\")",
-      "done_if": "\\.endsWith\\(\"-{{env:SASHIMI_VARIANT}}\\.apk\"\\)"
+      "done_if": "\\.endsWith\\(\\s*\\\"-{{env:SASHIMI_VARIANT}}\\.apk\\\"\\s*\\)",
+      "expect": "1+"
     }
   ],
   "verify": [
