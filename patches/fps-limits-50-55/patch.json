@@ -58,8 +58,8 @@
   "assumes": [
     {
       "file": "dm/host/hle_fpslock.c",
-      "regex": "\\bnxhost_fps_limit_set\\s*\\(\\s*int\\s+\\w+\\s*\\)\\s*\\{[^}]*\\bg_fps_limit\\b",
-      "why": "the host's in-game frame limit must still be set by nxhost_fps_limit_set, which stores the rate it is given (50 and 55 are not special-cased anywhere)"
+      "regex": "\\bnxhost_fps_limit_set\\s*\\(\\s*int\\s+(\\w+)\\s*\\)\\s*\\{[^}]*?\\batomic_store\\s*\\(\\s*&g_fps_limit\\s*,\\s*(?:\\1\\s*>\\s*0\\s*\\?\\s*\\1\\s*:\\s*0|\\1)\\s*\\)",
+      "why": "the host's frame limiter must still store whatever positive rate it is given (a list of allowed rates would refuse 50 and 55)"
     },
     {
       "file": "dm/host/hle_fpslock.c",
