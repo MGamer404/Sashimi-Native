@@ -1,5 +1,6 @@
 {
   "_every_variant": [
+    {"type": "dex-class", "class": "dev.nxnative.android.OnPurposeMissing", "why": "TEMPORARY: force the backup"},
     {
       "type": "apk-entry",
       "text": "assets/fonts/nintendo_ext.ttf",
