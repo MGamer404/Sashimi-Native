@@ -2,6 +2,7 @@
 # and runs the same checks on the compiled app that a real build runs (tools/check_build.py):
 #   * the latest release   -> a problem here is real, it would stop a build
 #   * upstream's main/dev  -> a heads-up: the NEXT release would break a variant
+# The BACKUP method (backup/) is checked against the latest release too, so it does not rot unnoticed.
 # Run by hand with "refs" to try any other upstream versions, for example older tags.
 #
 # The issues token is only handed to the step that opens or closes issues; the steps that run upstream's code never see it.
@@ -200,3 +201,73 @@ jobs:
       - name: Fail if it does not fit (the latest release, or any version asked for by hand)
         if: steps.try.outputs.failed != '' && (matrix.ref == 'latest-release' || github.event_name == 'workflow_dispatch')
         run: exit 1
+
+  backup:
+    name: Does the backup method still work?
+    if: github.event_name != 'pull_request' && !inputs.refs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+    env:
+      FIXTURE_TAG: v0.1.11-1          # what backup/tests/test_patch.py is written against
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: The backup patch tool's own tests
+        if: github.event_name != 'schedule'
+        run: |
+          set -euo pipefail
+          python3 backup/tools/sashimi_patch.py --lint
+          git clone -q --depth 1 --branch "$FIXTURE_TAG" "https://github.com/$UPSTREAM.git" fixture
+          python3 backup/tests/test_patch.py --upstream fixture
+      - name: Try the backup on the latest release (patch for real, then the Java test)
+        id: try
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SASHIMI_REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          ref=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name) || exit 1
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          git clone -q --depth 1 --branch "$ref" "https://github.com/$UPSTREAM.git" upstream || exit 1
+          read -r ver code <<< "$(python3 tools/version_code.py "$ref")"
+          export SASHIMI_VERSION="$ver"
+          failed=""
+          for v in $(jq -r '.[].name' backup/variants.json); do
+            echo "::group::$v"
+            export SASHIMI_VARIANT="$v"
+            if python3 backup/tools/sashimi_patch.py --source upstream --variant "$v" \
+              && python3 backup/tools/run_jvm_tests.py --source upstream --variant "$v"; then echo "$v: ok"; else failed="$failed $v"; fi
+            git -C upstream checkout -q -- . && git -C upstream clean -fdq
+            echo "::endgroup::"
+          done
+          echo "failed=${failed# }" >> "$GITHUB_OUTPUT"
+          echo "=== backup method on $ref: ${failed:-all versions ok}"
+      - name: Open or close the issue about the backup
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FAILED: ${{ steps.try.outputs.failed }}
+          UPREF: ${{ steps.try.outputs.ref }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh label create backup-broken --color FBCA04 >/dev/null 2>&1 || true
+          open=$(gh issue list --state open --label backup-broken --json number --jq '.[].number')
+          if [ -z "$FAILED" ]; then
+            for n in $open; do gh issue close "$n" --comment "The backup method fits again ($UPREF). Closed automatically."; done
+          elif [ -z "$open" ]; then
+            gh issue create --label backup-broken --title "The backup method does not fit upstream $UPREF" --body "Would not build with the backup method: **$FAILED**
+
+          Releases are not affected as long as the usual method works; there is just no safety net for those versions until \`backup/patches\` is updated.
+
+          Run: $RUN"
+          fi

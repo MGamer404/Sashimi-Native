@@ -36,9 +36,13 @@ This repository holds only the changes, not a copy of the app. **None of the ori
 
 So the original can rewrite or rearrange its code without breaking anything here. A version only stops if something this relies on is renamed, removed or starts working differently.
 
+## The backup method
+
+If a version does not get through the usual way, the same build tries again with the earlier method (`backup/`), which edits the original's files. It publishes under the same file names, the release notes say so, and an issue is opened so the cause gets fixed. To use it on purpose, run the `sashimi` workflow by hand with **backup** ticked.
+
 ## If a build fails
 
-Sometimes the original changes something this relies on. When that happens:
+Sometimes the original changes something this relies on. When neither method can cope:
 
 * The versions that are affected are not published. The others are.
 * An issue is opened here saying what happened.
@@ -52,6 +56,7 @@ Sometimes the original changes something this relies on. When that happens:
 | `outside/sashimi.gradle`, `outside/Plug.java` | Attach them to the build |
 | `outside/tests/`, `outside/checks.json` | Check what the built app does and holds |
 | `variants.json` | Which changes go into which version |
+| `backup/` | The backup method: patches, their tool and tests |
 | `tools/` | Checks the built app |
 | `.github/workflows/` | The automatic build, and a daily early warning about upcoming changes |
 

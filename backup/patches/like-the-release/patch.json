@@ -1,0 +1,62 @@
+{
+  "id": "like-the-release",
+  "title": "Behaves like the official release, not like a test build",
+  "description": "Upstream only treats an APK as a release when it is built with the maintainer's own key (-PnxRelease=true), which we cannot do. Without it the app is a test build: debuggable (anyone with adb can read its data), it takes remote-control commands from ANY app on the phone (upstream's own comment in Prefs.adbControl: add a game, import a pack, install a GPU driver), it reads a test file that can redirect updates, and it calls itself <version>-dev. This adds one block at the END of build.gradle that sets the three things that decide all of that to what the official release has. It does not edit upstream's own lines, so upstream rewording them (v0.2.0-1 turned `debuggable !(nxLive || nxRelease)` into `debuggable !nxRelease`) cannot break it: Gradle uses the last value set, and ours comes last. Signing stays ours.",
+  "assumes": [
+    {
+      "file": "android/app/src/main/java/dev/nxnative/android/Prefs.java",
+      "regex": "AdbControl\\.allowed\\([^;]*\\bNX_RELEASE\\b",
+      "why": "remote control must still be switched off by default through NX_RELEASE"
+    },
+    {
+      "file": "android/app/build.gradle",
+      "regex": "\\bdef\\s+nxPeanutsId\\s*=",
+      "why": "build.gradle must still work out the name the app gives itself in nxPeanutsId (our block takes it from there and drops the -dev)"
+    },
+    {
+      "file": "android/app/build.gradle",
+      "regex": "buildConfigField\\s*\\(?\\s*'String'\\s*,\\s*'NX_PEANUTS_ID'",
+      "why": "the app must still read the name it gives itself from BuildConfig.NX_PEANUTS_ID"
+    }
+  ],
+  "edits": [
+    {
+      "file": "android/app/build.gradle",
+      "append": "// SASHIMI (patches/like-the-release): what the official release has, whatever the lines above decide for a build\n// made without the maintainer's key. This block runs after upstream's own android { } block, so its values are the\n// ones Gradle uses (a later buildConfigField with the same name replaces the earlier one).\ndef sashimiLikeTheRelease = nxPeanutsId.endsWith('-dev') ? nxPeanutsId.substring(0, nxPeanutsId.length() - 4) : nxPeanutsId\nandroid {\n    defaultConfig {\n        buildConfigField 'boolean', 'NX_RELEASE', 'true'\n        buildConfigField 'String', 'NX_PEANUTS_ID', \"\\\"$sashimiLikeTheRelease\\\"\"\n    }\n    buildTypes {\n        release { debuggable false }\n    }\n}",
+      "done_if": "\\bdef\\s+sashimiLikeTheRelease\\b"
+    }
+  ],
+  "verify": [
+    {
+      "type": "badging",
+      "text": "application-debuggable",
+      "present": false,
+      "generic": true,
+      "why": "the app is not debuggable"
+    },
+    {
+      "type": "dex-method-ints",
+      "class": "dev.nxnative.android.Prefs",
+      "method": "adbControl(Landroid/content/Context;)Z",
+      "values": [
+        1
+      ],
+      "generic": true,
+      "why": "remote control from other apps is OFF unless the user switches it on, as in the official release"
+    },
+    {
+      "type": "dex-string",
+      "text": "peanuts-native-{{env:SASHIMI_VERSION}}-dev",
+      "present": false,
+      "generic": true,
+      "why": "the app does not call itself a -dev build"
+    },
+    {
+      "type": "dex-string",
+      "text": "peanuts-native-{{env:SASHIMI_VERSION}}",
+      "exact": true,
+      "generic": true,
+      "why": "the app calls itself exactly peanuts-native-<version>, like the official release (nothing added after the version)"
+    }
+  ]
+}

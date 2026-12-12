@@ -1,6 +1,6 @@
 # Sashimi Native: watches igawa6/peanuts-native for a new release, builds that exact release's source with our changes
-# attached from outside (outside/: upstream's files are not edited), in
-# THREE variants (standard, fps-only, shortcut-picker-only), signs them with our own key and publishes them as one release here.
+# attached from outside (outside/: upstream's files are not edited; if that fails, the BACKUP method in backup/ patches
+# the files instead), in THREE variants (standard, fps-only, shortcut-picker-only), signs them with our own key and publishes them as one release here.
 #
 #   detect  -> is there an upstream release we have not built yet? (fails closed: any doubt stops, nothing is guessed)
 #   build   -> one job per variant (variants.json). Runs upstream's build code, so it has NO secrets and a read-only token.
@@ -27,6 +27,10 @@ on:
         default: ''
       force:
         description: 'Build again even if this tag already has a Sashimi release (existing files of the same names are replaced)'
+        type: boolean
+        default: false
+      backup:
+        description: 'Skip the usual method and build with the backup one'
         type: boolean
         default: false
 
@@ -254,10 +258,18 @@ jobs:
           mkdir -p "$HOME/.gradle/init.d"
           cp patcher/tools/gradle-mirror.gradle "$HOME/.gradle/init.d/"
 
+      # The backup method starts from this untouched copy (with the packer stage already built into it).
+      - name: Keep a clean copy of the source for the backup method
+        run: cp -a upstream upstream-clean
+
+      # THE USUAL METHOD: build, then check. If any part fails, the next step does the whole thing again the other way.
       # Our changes are attached by outside/sashimi.gradle (passed with -I): not one of upstream's files is edited.
       # -PnxRelease=true is upstream's own switch for a release build (not debuggable, remote control off, no -dev). It asks
       # for a signing key: a key made here and thrown away. The sign job replaces that signature with ours.
       - name: Build the APK
+        id: build
+        if: ${{ !inputs.backup }}
+        continue-on-error: true
         run: |
           set -euo pipefail
           retry() { for t in 1 2 3; do "$@" && return 0; [ $t = 3 ] && return 1; echo "::warning::attempt $t failed (often a download server); again in $((t*120)) s"; sleep $((t*120)); done; }
@@ -280,11 +292,17 @@ jobs:
           ls -la out/
 
       - name: Check what the compiled app does
+        id: compiled
+        if: ${{ !inputs.backup && steps.build.outcome == 'success' }}
+        continue-on-error: true
         run: |
           python3 patcher/tools/check_build.py --source upstream --variant "$SASHIMI_VARIANT" --version "$VER" \
             --repo "$SASHIMI_REPO" --report "$RUNNER_TEMP/report.json"
 
       - name: Check what is inside the finished APK (and what is not)
+        id: inside
+        if: ${{ !inputs.backup && steps.compiled.outcome == 'success' }}
+        continue-on-error: true
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
@@ -294,6 +312,38 @@ jobs:
           python3 patcher/tools/verify_apk.py "${kits[@]}" --apk "$apk" --variant "$SASHIMI_VARIANT" \
             --package "dev.nxnative.android.$SASHIMI_APP_ID" --code "$CODE" --name "$VER" --report "$RUNNER_TEMP/report.json"
           cp "$RUNNER_TEMP/report.json" "$out/report.json"
+          cp "$RUNNER_TEMP/upstream-sha.txt" "$out/upstream-sha.txt"
+
+      # THE BACKUP METHOD (backup/: the earlier way, which edits upstream's files). Only when the usual one did not get through.
+      - name: 'Backup method: patch the source, test, build and check'
+        if: ${{ inputs.backup || steps.inside.outcome != 'success' }}
+        run: |
+          set -euo pipefail
+          retry() { for t in 1 2 3; do "$@" && return 0; [ $t = 3 ] && return 1; echo "::warning::attempt $t failed (often a download server); again in $((t*120)) s"; sleep $((t*120)); done; }
+          echo "::warning::$SASHIMI_VARIANT is being built with the BACKUP method"
+          # nothing of the failed attempt may survive
+          rm -rf upstream "$RUNNER_TEMP/out" "$RUNNER_TEMP/report.json"
+          mv upstream-clean upstream
+          python3 patcher/backup/tools/sashimi_patch.py --source upstream --variant "$SASHIMI_VARIANT" --report "$RUNNER_TEMP/report.json"
+          python3 patcher/backup/tools/run_jvm_tests.py --source upstream --variant "$SASHIMI_VARIANT"
+          cd upstream/android/app
+          chmod +x ./gradlew
+          n=0
+          build() {
+            n=$((n+1)); local direct=""; [ $n = 2 ] && direct=1
+            SASHIMI_NO_MIRROR="$direct" ./gradlew --no-daemon -PnxPackStage="$RUNNER_TEMP/pw/stage" -PnxApp=peanuts -PnxVersion="$VER" -PnxVersionCode="$CODE" \
+              -PnxAppId="$SASHIMI_APP_ID" -PnxLabel="Sashimi Native" -PnxKits="$NX_KITS" apk
+          }
+          retry build
+          ls -la out/
+          cd "$GITHUB_WORKSPACE"
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          apk="$out/SashimiNative-$VER-$SASHIMI_VARIANT.apk"
+          cp "$(ls upstream/android/app/out/*.apk | head -1)" "$apk"
+          kits=(); [ "$NX_KITS" = remote ] && kits=(--official-kits "$RUNNER_TEMP/official-kits.tsv")
+          python3 patcher/backup/tools/verify_apk.py "${kits[@]}" --apk "$apk" --variant "$SASHIMI_VARIANT" \
+            --package "dev.nxnative.android.$SASHIMI_APP_ID" --code "$CODE" --name "$VER" --report "$RUNNER_TEMP/report.json"
+          jq '. + {method: "backup"}' "$RUNNER_TEMP/report.json" > "$out/report.json"
           cp "$RUNNER_TEMP/upstream-sha.txt" "$out/upstream-sha.txt"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -441,7 +491,7 @@ jobs:
             for name in $(echo "$ALL" | jq -r '.[].name'); do
               f="dist/signed-$name/report.json"
               if [ -f "$f" ]; then
-                echo "| \`SashimiNative-$VER-$name.apk\` | $(jq -r '[.patches[] | "\(.patch) (\(.status))"] | join(", ")' "$f") |"
+                echo "| \`SashimiNative-$VER-$name.apk\` | $(jq -r '([.patches[] | select(.patch != "_baseline") | "\(.patch) (\(.status))"] | join(", ")) + (if .method == "backup" then " **(built with the backup method)**" else "" end)' "$f") |"
               elif echo "$existing" | grep -qx "SashimiNative-$VER-$name.apk"; then
                 echo "| \`SashimiNative-$VER-$name.apk\` | published by an earlier run |"
               else
@@ -452,7 +502,7 @@ jobs:
             echo
             echo "A change marked \`upstream-has-it\` was left out because the original app already has that feature."
             echo
-            echo "**Licence:** this build includes GPL-3.0-or-later code (Lossless Scaling frame generation, ported from Eden), so the APK is GPL-3.0-or-later as a whole. The source is the upstream release above plus the files in this repository (\`outside/\`), built from commit \`${GITHUB_SHA:0:12}\` of this repository."
+            echo "**Licence:** this build includes GPL-3.0-or-later code (Lossless Scaling frame generation, ported from Eden), so the APK is GPL-3.0-or-later as a whole. The source is the upstream release above plus the files in this repository (\`outside/\`, or \`backup/\` where noted), built from commit \`${GITHUB_SHA:0:12}\` of this repository."
           } > notes.md
           # a draft left over from an earlier failed run is invisible to the app: replace it
           for id in $(gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\" and .draft) | .id"); do
@@ -472,6 +522,18 @@ jobs:
               echo "$names" | grep -qx "$(basename "$a")" || { echo "::error::$(basename "$a") did not upload"; exit 1; }
             done
             gh api -X PATCH "repos/$GH_REPO/releases/$id" -F draft=false
+          fi
+          used=""
+          for f in dist/signed-*/report.json; do
+            if [ "$(jq -r '.method // ""' "$f")" = "backup" ]; then d=$(basename "$(dirname "$f")"); used="$used ${d#signed-}"; fi
+          done
+          if [ -n "$used" ]; then
+            gh label create backup-used --color FBCA04 --description "the backup method built a release" >/dev/null 2>&1 || true
+            gh issue create --label backup-used --title "Backup method used for upstream $TAG" --body "These versions were published, but the usual method did not get through, so the backup one built them: **$used**
+
+          The log of each build says why (look for SASHIMI STOP or FAIL above the backup step). Fix it in \`outside/\` before the next release, then close this issue.
+
+          Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           fi
           if [ -n "$missing" ]; then
             echo "::warning::not built:$missing"

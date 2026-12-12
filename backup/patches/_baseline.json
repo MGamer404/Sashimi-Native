@@ -1,0 +1,58 @@
+{
+  "id": "_baseline",
+  "description": "What the BUILD depends on. Checked for every variant. If one of these breaks, upstream changed how the app is built or named, and nothing should be published until someone has looked.",
+  "assumes": [
+    {
+      "file": "android/app/build.gradle",
+      "regex": "providers\\.gradleProperty\\('nxAppId'\\)",
+      "why": "the build must still take -PnxAppId (it makes our app id dev.nxnative.android.sashimi)"
+    },
+    {
+      "file": "android/app/build.gradle",
+      "regex": "providers\\.gradleProperty\\('nxLabel'\\)",
+      "why": "the build must still take -PnxLabel (the app's name)"
+    },
+    {
+      "file": "android/app/build.gradle",
+      "regex": "providers\\.gradleProperty\\('nxVersion'\\)",
+      "why": "the build must still take -PnxVersion (the version name)"
+    },
+    {
+      "file": "android/app/build.gradle",
+      "regex": "providers\\.gradleProperty\\('nxVersionCode'\\)",
+      "why": "the build must still take -PnxVersionCode (the same version code in every variant is what lets them replace each other)"
+    },
+    {
+      "file": "android/app/build.gradle",
+      "regex": "providers\\.gradleProperty\\('nxPackStage'\\)",
+      "why": "the build must still take -PnxPackStage (the prepared packer stage)"
+    },
+    {
+      "file": "android/app/build.gradle",
+      "regex": "tasks\\.register\\('apk', Copy\\)",
+      "why": "the 'apk' Gradle task must still exist (it is what we run)"
+    },
+    {
+      "file": "peanuts/scripts/ondevice-stage.sh",
+      "regex": "\\S",
+      "why": "peanuts/scripts/ondevice-stage.sh must still exist (the packer stage is built with it)"
+    },
+    {
+      "file": "android/app/build.gradle",
+      "regex": "environmentVariable\\('PN_PREWARM_SEEDS'\\)",
+      "why": "the build must still take the official release's shader prewarm data from PN_PREWARM_SEEDS (otherwise it silently makes its own)"
+    },
+    {
+      "file": "android/app/build.gradle",
+      "regex": "providers\\.gradleProperty\\('nxKits'\\)",
+      "why": "the build must still take -PnxKits (so ours gets game data the same way the official release does)"
+    }
+  ],
+  "verify": [
+    {
+      "type": "apk-entry",
+      "text": "assets/fonts/nintendo_ext.ttf",
+      "why": "the button-icon font is in the app (without python3-fonttools the build says 'successful' but leaves it out)"
+    }
+  ]
+}
