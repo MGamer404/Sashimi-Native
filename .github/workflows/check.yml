@@ -91,6 +91,7 @@ jobs:
           git -C upstream log --oneline -1
           # a release tag gives the version the real build would use; a branch names its own in peanuts/VERSION
           if vc=$(python3 patcher/tools/version_code.py "$ref" 2>/dev/null); then read -r ver code <<< "$vc"
+          elif [[ "$ref" =~ ^v([0-9]+(\.[0-9]+)+) ]]; then ver="${BASH_REMATCH[1]}"; code=1
           else ver=$(tr -d '[:space:]' < upstream/peanuts/VERSION); code=1; fi
           echo "VER=$ver" >> "$GITHUB_ENV"
           echo "CODE=$code" >> "$GITHUB_ENV"
@@ -149,8 +150,9 @@ jobs:
             else
               failed="$failed $v"
               echo "$v: BREAKS" | tee -a summary.txt
-              { grep -hE "^SASHIMI STOP|^FAIL " "out-$v.txt"; grep -hE "error:|^> Could not|^> .*Exception" "out-$v.txt"; } \
-                | grep -v "could not be plugged" | sed "s|$GITHUB_WORKSPACE/||" | sort -u | head -12 | tee -a summary.txt
+              # "|| true": a search that finds nothing must not end the step before the other variants have run
+              grep -hE "^SASHIMI STOP|^FAIL |error:|^> Could not|^> .*Exception" "out-$v.txt" \
+                | grep -v "could not be plugged" | sed "s|$GITHUB_WORKSPACE/||" | sort -u | head -12 | tee -a summary.txt || true
             fi
             echo "::endgroup::"
           done
