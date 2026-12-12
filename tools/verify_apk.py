@@ -217,7 +217,7 @@ def main():
 
     # what every APK must contain, whatever its features
     for c in checks_of["_every_variant"]:
-        result(run_check(c), c.get("why", c["type"]))
+        result(run_check(c) == c.get("present", True), c.get("why", c["type"]))
 
     for pid, checks in checks_of.items():
         if pid.startswith("_"):
