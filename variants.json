@@ -2,29 +2,16 @@
   {
     "name": "standard",
     "title": "Sashimi Native (standard: all changes)",
-    "patches": [
-      "updater-own-repo",
-      "like-the-release",
-      "fps-limits-50-55",
-      "frontend-shortcut-picker"
-    ]
+    "features": ["updater", "fps", "picker"]
   },
   {
     "name": "fps-only",
     "title": "Sashimi Native (50/55 fps only)",
-    "patches": [
-      "updater-own-repo",
-      "like-the-release",
-      "fps-limits-50-55"
-    ]
+    "features": ["updater", "fps"]
   },
   {
     "name": "shortcut-picker-only",
     "title": "Sashimi Native (shortcut picker only)",
-    "patches": [
-      "updater-own-repo",
-      "like-the-release",
-      "frontend-shortcut-picker"
-    ]
+    "features": ["updater", "picker"]
   }
 ]

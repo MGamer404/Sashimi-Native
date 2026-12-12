@@ -26,26 +26,33 @@ Take **standard** unless something in it is broken.
 
 ## How it works
 
-Every 3 hours GitHub checks for a new release of the original. When there is one, it adds the changes, builds the three versions, checks them and publishes them. Nothing needs to be done by hand.
+Every 3 hours GitHub checks for a new release of the original. When there is one, it builds the three versions, checks them and publishes them. Nothing needs to be done by hand.
 
-This repository holds only the changes, not a copy of the app.
+This repository holds only the changes, not a copy of the app. **None of the original's files are edited.** The changes are attached from outside while the app is built:
+
+* The official-release behaviour uses the original's own release switch.
+* The shortcut screen is a separate file with its own entry, merged in by the build.
+* 50/55 fps and the update address are plugged into the compiled app.
+
+So the original can rewrite or rearrange its code without breaking anything here. A version only stops if something this relies on is renamed, removed or starts working differently.
 
 ## If a build fails
 
-Sometimes the original changes so much that a change no longer fits. When that happens:
+Sometimes the original changes something this relies on. When that happens:
 
 * The versions that are affected are not published. The others are.
 * An issue is opened here saying what happened.
-* Fix the change in `patches/`, then close the issue. The next check tries again.
+* Fix it in `outside/`, then close the issue. The next check tries again.
 
 ## What's in this repository
 
 | Folder or file | What it is |
 |---|---|
-| `patches/` | The changes, one folder each |
+| `outside/features/` | The changes, one folder each |
+| `outside/sashimi.gradle`, `outside/Plug.java` | Attach them to the build |
+| `outside/tests/`, `outside/checks.json` | Check what the built app does and holds |
 | `variants.json` | Which changes go into which version |
-| `tools/` | Applies the changes and checks the finished app |
-| `tests/` | Tests for the tools: `python tests/test_patch.py --upstream <original source folder>` |
+| `tools/` | Checks the built app |
 | `.github/workflows/` | The automatic build, and a daily early warning about upcoming changes |
 
 Signing needs the secrets `SASHIMI_KEYSTORE_B64` and `SASHIMI_KEY_PASS` and the variable `SASHIMI_CERT_SHA256`. Keep a backup of the key: without it, new versions can't install over old ones.

@@ -1,0 +1,71 @@
+// SASHIMI: everything this repository changes in the app is attached from HERE, from outside. The build is started with
+//     ./gradlew -I <this file> ...
+// and not one of upstream's files is edited. For upstream's app module it:
+//   1. adds our own source files (and, for the shortcut screen, our own piece of manifest);
+//   2. tells our code which repository and variant it is built for (two BuildConfig fields);
+//   3. after upstream's Java is compiled, plugs our code into the compiled classes (Plug.java).
+// "Behaves like the official release" needs nothing here: the workflow builds with upstream's own -PnxRelease=true.
+//
+// Environment: SASHIMI_FEATURES (comma separated: updater,fps,picker), SASHIMI_REPO, SASHIMI_VARIANT,
+// and optionally SASHIMI_REPORT (a file to write what was added).
+
+def here = initscript.sourceFile.parentFile
+def known = ['updater', 'fps', 'picker']
+def features = (System.getenv('SASHIMI_FEATURES') ?: '').split(',').collect { it.trim() }.findAll { it }
+def repo = System.getenv('SASHIMI_REPO') ?: ''
+def variant = System.getenv('SASHIMI_VARIANT') ?: ''
+if (!features || !known.containsAll(features)) throw new GradleException("SASHIMI_FEATURES must name some of $known, not '${features.join(',')}'")
+if (!(repo ==~ /[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+/)) throw new GradleException("SASHIMI_REPO is not owner/name: '$repo'")
+if (!(variant ==~ /[a-z0-9-]+/)) throw new GradleException("SASHIMI_VARIANT is not a variant name: '$variant'")
+
+// whether upstream already answers "create shortcut" itself (then our screen would be a second one): read as XML, so layout does not matter
+def upstreamHasShortcutScreen = { File projectDir ->
+    def found = false
+    new File(projectDir, 'src').eachFileRecurse { f ->
+        if (f.name != 'AndroidManifest.xml') return
+        def xml = new groovy.xml.XmlSlurper(false, false).parse(f)
+        if (xml.depthFirst().any { it.name() == 'action' && it.'@android:name'.text() == 'android.intent.action.CREATE_SHORTCUT' }) found = true
+    }
+    found
+}
+
+gradle.beforeProject { project ->
+    project.plugins.withId('com.android.application') {
+        def status = features.collectEntries { [(it): 'applied'] }
+        if (features.contains('picker') && upstreamHasShortcutScreen(project.projectDir)) {
+            status.picker = 'upstream-has-it'
+            println 'SASHIMI: the original app has its own create-shortcut screen now: ours is left out'
+        }
+        def added = features.findAll { status[it] == 'applied' }
+        def report = System.getenv('SASHIMI_REPORT')
+        if (report) new File(report).text = groovy.json.JsonOutput.toJson([patches: status.collect { [patch: it.key, status: it.value] }])
+
+        def components = project.extensions.getByName('androidComponents')
+        components.finalizeDsl { android ->
+            android.defaultConfig.buildConfigField('String', 'SASHIMI_REPO', "\"$repo\"".toString())
+            android.defaultConfig.buildConfigField('String', 'SASHIMI_VARIANT', "\"$variant\"".toString())
+        }
+        components.onVariants(components.selector().all()) { v ->
+            added.each { f -> v.sources.java.addStaticSourceDirectory(new File(here, "features/$f/java").absolutePath) }
+            if (added.contains('picker')) v.sources.manifests.addStaticManifestFile(new File(here, 'features/picker/AndroidManifest.xml').absolutePath)
+        }
+
+        // ASM (reads and writes compiled Java classes) for Plug.java
+        def asm = project.configurations.detachedConfiguration(
+                project.dependencies.create('org.ow2.asm:asm:9.8'), project.dependencies.create('org.ow2.asm:asm-tree:9.8'))
+        project.tasks.matching { it.name == 'compileReleaseJavaWithJavac' }.configureEach { task ->
+            task.inputs.dir(new File(here, 'features'))
+            task.inputs.file(new File(here, 'Plug.java'))
+            task.inputs.property('sashimi', "$repo $variant ${added.join(',')}".toString())
+            task.doLast {
+                def java = new File(System.getProperty('java.home'), 'bin/java').path
+                def command = [java, '-cp', asm.files.join(File.pathSeparator), new File(here, 'Plug.java').path,
+                               task.destinationDirectory.get().asFile.path, added.join(',')].collect { it.toString() }
+                def process = new ProcessBuilder(command).redirectErrorStream(true).start()
+                def output = process.inputStream.getText('UTF-8')
+                println output
+                if (process.waitFor() != 0) throw new GradleException("SASHIMI: our changes could not be plugged into the app:\n$output")
+            }
+        }
+    }
+}

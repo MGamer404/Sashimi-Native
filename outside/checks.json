@@ -1,0 +1,105 @@
+{
+  "_every_variant": [
+    {
+      "type": "apk-entry",
+      "text": "assets/fonts/nintendo_ext.ttf",
+      "why": "the button-icon font is in the app (without python3-fonttools the build says 'successful' but leaves it out)"
+    },
+    {
+      "type": "badging",
+      "text": "application-label:'Sashimi Native'",
+      "why": "the app is called Sashimi Native"
+    },
+    {
+      "type": "badging",
+      "text": "application-debuggable",
+      "present": false,
+      "why": "the app is not debuggable"
+    },
+    {
+      "type": "dex-method-ints",
+      "class": "dev.nxnative.android.Prefs",
+      "method": "adbControl(Landroid/content/Context;)Z",
+      "values": [1],
+      "why": "remote control from other apps is OFF unless the user switches it on, as in the official release"
+    },
+    {
+      "type": "dex-string",
+      "text": "peanuts-native-{{env:SASHIMI_VERSION}}-dev",
+      "present": false,
+      "why": "the app does not call itself a -dev build"
+    },
+    {
+      "type": "dex-string",
+      "text": "peanuts-native-{{env:SASHIMI_VERSION}}",
+      "exact": true,
+      "why": "the app calls itself exactly peanuts-native-<version>, like the official release"
+    }
+  ],
+  "updater": [
+    {
+      "type": "dex-method-calls",
+      "class": "dev.nxnative.android.Updater",
+      "method": "sources(Landroid/content/Context;)Ljava/util/List;",
+      "calls": "Ldev/nxnative/android/SashimiUpdates;->sources",
+      "why": "the updater asks our code where to look"
+    },
+    {
+      "type": "dex-method-calls",
+      "class": "dev.nxnative.android.UpdateCheck",
+      "method": "apk(Ldev/nxnative/android/UpdateCheck$Release;)Ldev/nxnative/android/UpdateCheck$Asset;",
+      "calls": "Ldev/nxnative/android/SashimiUpdates;->ownFiles",
+      "why": "the updater only sees its own variant's file"
+    },
+    {
+      "type": "dex-string",
+      "text": "{{env:SASHIMI_REPO}}",
+      "why": "the updater points at our repository"
+    },
+    {
+      "type": "dex-string",
+      "text": "-{{env:SASHIMI_VARIANT}}.apk",
+      "exact": true,
+      "why": "the updater picks its own variant's file"
+    }
+  ],
+  "fps": [
+    {
+      "type": "dex-class",
+      "class": "dev.nxnative.android.SashimiFps",
+      "why": "the 50/55 fps code is in the app"
+    },
+    {
+      "type": "dex-method-calls",
+      "class": "dev.nxnative.android.FrameRateCaps",
+      "method": "menu()[I",
+      "calls": "Ldev/nxnative/android/SashimiFps;->list",
+      "why": "the frame limit menu goes through it"
+    },
+    {
+      "type": "dex-method-calls",
+      "class": "dev.nxnative.android.Prefs",
+      "method": "paceOf(I)I",
+      "calls": "Ldev/nxnative/android/SashimiFps;->round",
+      "why": "saved frame limits go through it"
+    }
+  ],
+  "picker": [
+    {
+      "type": "manifest",
+      "text": "SashimiShortcutPicker",
+      "why": "the create-shortcut screen is in the manifest"
+    },
+    {
+      "type": "manifest",
+      "text": "android.intent.action.CREATE_SHORTCUT",
+      "generic": true,
+      "why": "the app answers CREATE_SHORTCUT"
+    },
+    {
+      "type": "dex-class",
+      "class": "dev.nxnative.android.SashimiShortcutPicker",
+      "why": "its code is in the app"
+    }
+  ]
+}
