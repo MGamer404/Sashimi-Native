@@ -1,0 +1,60 @@
+# One-off: what differs between the apps the trial build made and the ones published today. Removed again afterwards.
+name: compare
+
+on:
+  push:
+    branches: [independent]
+    paths: ['.github/workflows/compare.yml']
+
+permissions: {}
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Get both sets of apps
+        run: |
+          gh run download 48988265526 -D new -p 'signed-*'
+          gh release download v0.2.0-1 -D old -p '*.apk'
+          ls -l old new/*
+      - name: Compare
+        run: |
+          set -uo pipefail
+          BT=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)
+          AN="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
+          for v in standard fps-only shortcut-picker-only; do
+            O="old/SashimiNative-0.2.0-$v.apk"
+            N="new/signed-$v/SashimiNative-0.2.0-$v.apk"
+            echo "################ $v"
+            echo "== files that differ (name: today -> new, packed bytes)"
+            python3 - "$O" "$N" <<'EOF'
+          import sys, zipfile
+          def read(p):
+              return {i.filename: (i.CRC, i.file_size, i.compress_size) for i in zipfile.ZipFile(p).infolist()}
+          a, b = read(sys.argv[1]), read(sys.argv[2])
+          total = 0
+          for n in sorted(set(a) | set(b)):
+              x, y = a.get(n), b.get(n)
+              if x and y and x[:2] == y[:2]:
+                  continue
+              d = (y[2] if y else 0) - (x[2] if x else 0)
+              total += d
+              print(f"  {n}: {x[2] if x else 'absent'} -> {y[2] if y else 'absent'} ({d:+d})")
+          print(f"  files: {len(a)} -> {len(b)}; packed size of the differing files changes by {total:+d}")
+          EOF
+            echo "== app settings (badging)"
+            diff <("$BT/aapt2" dump badging "$O") <("$BT/aapt2" dump badging "$N") && echo "  same"
+            echo "== manifest (line numbers left out)"
+            diff <("$BT/aapt2" dump xmltree --file AndroidManifest.xml "$O" | sed -E 's/ \(line=[0-9]+\)//') \
+                 <("$BT/aapt2" dump xmltree --file AndroidManifest.xml "$N" | sed -E 's/ \(line=[0-9]+\)//') && echo "  same"
+            echo "== code: classes and methods only one of the two has"
+            list() { "$AN" dex packages --defined-only "$1" | awk -F'\t' '$1 ~ /^[CM]/ {print $1" "$NF}' | sed -E 's/^([CM]) d /\1 /' | sort; }
+            diff <(list "$O") <(list "$N") | grep '^[<>]' | head -60 || echo "  same"
+          done
