@@ -48,7 +48,7 @@ Sometimes the original changes something this relies on. When that happens:
 
 | Folder or file | What it is |
 |---|---|
-| `outside/features/` | The changes, one folder each |
+| `outside/features/` | The changes and their tests, one folder each |
 | `outside/sashimi.gradle`, `outside/Plug.java` | Attach them to the build |
 | `outside/tests/`, `outside/checks.json` | Check what the built app does and holds |
 | `variants.json` | Which changes go into which version |

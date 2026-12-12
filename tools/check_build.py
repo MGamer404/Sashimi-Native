@@ -3,7 +3,7 @@
 looked at (tools/verify_apk.py). It needs only the compiled Java classes and the merged manifest, so the daily check can
 run it without building the whole app.
 
-  * outside/tests/SashimiCheck.java asks the compiled classes what they DO
+  * outside/tests/SashimiCheck.java (and each feature's test folder) asks the compiled classes what they DO
   * the merged manifest: the launch entry the shortcuts use, and the shortcut screen
   * one look at upstream's C source (the frame limiter is not Java): it must take any rate it is given
 
@@ -102,8 +102,10 @@ def main():
         raise SystemExit(f"FAIL  {android_jar} is missing")
     with tempfile.TemporaryDirectory() as tmp:
         cp = os.pathsep.join([str(classes), str(android_jar)])
-        test = ROOT / "outside" / "tests" / "SashimiCheck.java"
-        c = subprocess.run(["javac", "-encoding", "UTF-8", "-cp", cp, "-d", tmp, str(test)], capture_output=True, text=True)
+        tests = [ROOT / "outside" / "tests" / "SashimiCheck.java"]
+        for f in features:   # only this variant's features: another feature's trouble must not stop it
+            tests += sorted((ROOT / "outside" / "features" / f / "test").glob("*.java"))
+        c = subprocess.run(["javac", "-encoding", "UTF-8", "-cp", cp, "-d", tmp, *map(str, tests)], capture_output=True, text=True)
         if c.returncode:
             result(False, "the test of the compiled app does not compile:\n" + c.stdout + c.stderr)
         else:

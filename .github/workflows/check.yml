@@ -149,7 +149,8 @@ jobs:
             else
               failed="$failed $v"
               echo "$v: BREAKS" | tee -a summary.txt
-              grep -hE "^SASHIMI STOP|^FAIL |error:|^\* What went wrong:|^> " "out-$v.txt" | grep -vE "^> (Task|Configure)" | sort -u | head -12 | tee -a summary.txt
+              { grep -hE "^SASHIMI STOP|^FAIL " "out-$v.txt"; grep -hE "error:|^> Could not|^> .*Exception" "out-$v.txt"; } \
+                | grep -v "could not be plugged" | sed "s|$GITHUB_WORKSPACE/||" | sort -u | head -12 | tee -a summary.txt
             fi
             echo "::endgroup::"
           done
