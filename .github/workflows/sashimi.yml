@@ -529,7 +529,7 @@ jobs:
           done
           if [ -n "$used" ]; then
             gh label create backup-used --color FBCA04 --description "the backup method built a release" >/dev/null 2>&1 || true
-            gh issue create --label backup-used --title "Backup method used for upstream $TAG" --body "These versions were published, but the usual method did not get through, so the backup one built them: **$used**
+            gh issue create --assignee "$GITHUB_REPOSITORY_OWNER" --label backup-used --title "Backup method used for upstream $TAG" --body "These versions were published, but the usual method did not get through, so the backup one built them: **$used**
 
           The log of each build says why (look for SASHIMI STOP or FAIL above the backup step). Fix it in \`outside/\` before the next release, then close this issue.
 
@@ -570,7 +570,7 @@ jobs:
             title="Sashimi could not check for a new release"
             n=$(gh issue list --state open --label build-failed --search "\"$title\" in:title" --json number --jq 'length')
             if [ "$n" = "0" ]; then
-              gh issue create --label build-failed --title "$title" --body "The workflow stopped before it could decide whether there is anything to build, so new releases are NOT being built. Typical causes: upstream named a release in a new way, or GitHub's API refused. The log of this run says which.
+              gh issue create --assignee "$GITHUB_REPOSITORY_OWNER" --label build-failed --title "$title" --body "The workflow stopped before it could decide whether there is anything to build, so new releases are NOT being built. Typical causes: upstream named a release in a new way, or GitHub's API refused. The log of this run says which.
 
           Run: $RUN"
             fi
@@ -579,7 +579,7 @@ jobs:
           title="Build problem for upstream $TAG"
           n=$(gh issue list --state open --label build-failed --search "\"$title\" in:title" --json number --jq 'length')
           if [ "$n" = "0" ]; then
-            gh issue create --label build-failed --title "$title" --body "At least one variant did not get built or published (build: $BUILD, sign: $SIGN, publish: $PUBLISH).
+            gh issue create --assignee "$GITHUB_REPOSITORY_OWNER" --label build-failed --title "$title" --body "At least one variant did not get built or published (build: $BUILD, sign: $SIGN, publish: $PUBLISH).
 
           The usual cause: the original app renamed or removed something our code plugs into, or changed what it does. The build log says which (look for SASHIMI STOP or FAIL). Variants that do not contain that feature are still published; the others are not.
 

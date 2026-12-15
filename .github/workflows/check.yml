@@ -187,7 +187,7 @@ jobs:
             exit 0
           fi
           if [ -z "$open" ]; then
-            gh issue create --label "$label" --title "$title" --body "Checked upstream \`$UPREF\` against every variant. These would break: **$FAILED**
+            gh issue create --assignee "$GITHUB_REPOSITORY_OWNER" --label "$label" --title "$title" --body "Checked upstream \`$UPREF\` against every variant. These would break: **$FAILED**
 
           \`\`\`
           $(cat summary.txt)
@@ -265,7 +265,7 @@ jobs:
           if [ -z "$FAILED" ]; then
             for n in $open; do gh issue close "$n" --comment "The backup method fits again ($UPREF). Closed automatically."; done
           elif [ -z "$open" ]; then
-            gh issue create --label backup-broken --title "The backup method does not fit upstream $UPREF" --body "Would not build with the backup method: **$FAILED**
+            gh issue create --assignee "$GITHUB_REPOSITORY_OWNER" --label backup-broken --title "The backup method does not fit upstream $UPREF" --body "Would not build with the backup method: **$FAILED**
 
           Releases are not affected as long as the usual method works; there is just no safety net for those versions until \`backup/patches\` is updated.
 
