@@ -545,7 +545,7 @@ jobs:
 
           Nothing is broken that the checks could find. If 50 or 55 fps is missing from a menu in this version, the first line is the likely reason. Close this issue when you have looked.
 
-          Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" || echo "::warning::the heads-up issue could not be opened"
             fi
           fi
           if [ -n "$used" ]; then
