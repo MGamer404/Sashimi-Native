@@ -65,6 +65,14 @@ gradle.beforeProject { project ->
                 def output = process.inputStream.getText('UTF-8')
                 println output
                 if (process.waitFor() != 0) throw new GradleException("SASHIMI: our changes could not be plugged into the app:\n$output")
+                // warnings do not stop the build: they travel in the report, so the release notes and an issue can say so
+                def warned = output.readLines().findAll { it.startsWith('SASHIMI WARNING: ') }.collect { it.substring('SASHIMI WARNING: '.length()) }
+                def reportFile = System.getenv('SASHIMI_REPORT') ? new File(System.getenv('SASHIMI_REPORT')) : null
+                if (warned && reportFile != null && reportFile.isFile()) {
+                    def data = new LinkedHashMap(new groovy.json.JsonSlurper().parseText(reportFile.text) as Map)
+                    data.warnings = warned
+                    reportFile.text = groovy.json.JsonOutput.toJson(data)
+                }
             }
         }
     }

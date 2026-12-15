@@ -42,7 +42,8 @@ public class Plug implements Opcodes {
     static final Map<String, ClassNode> classes = new TreeMap<>();
     static final Map<String, Path> files = new TreeMap<>();
     static final Set<String> changed = new TreeSet<>();
-    static final List<String> problems = new ArrayList<>();
+    static final List<String> problems = new ArrayList<>();   // each one STOPS the build
+    static final List<String> warnings = new ArrayList<>();   // each one is only reported: the build goes on
 
     public static void main(String[] args) throws IOException {
         Path dir = Path.of(args[0]);
@@ -58,6 +59,7 @@ public class Plug implements Opcodes {
         if (features.contains("updater")) updater();
         if (features.contains("fps")) fps();
         if (features.contains("picker")) picker();
+        for (String w : warnings) System.out.println("SASHIMI WARNING: " + w);
         if (!problems.isEmpty()) {
             for (String p : problems) System.out.println("SASHIMI STOP: " + p);
             System.exit(1);
@@ -246,7 +248,11 @@ public class Plug implements Opcodes {
         problems.add(why);
     }
 
-    /** Stops when a list of frame rates with 45 and 40 appears somewhere new: it may need 55 and 50 too */
+    /**
+     * Warns (does not stop) when a list of frame rates with 45 and 40 appears somewhere new: it may need 55 and 50 too, or it may be something
+     * else that only looks like a menu (a table that decodes the game's status bits, say). The worst outcome of missing one is that 50/55 is
+     * absent from one more menu, so the build goes on and the warning is reported.
+     */
     static void newLists() {
         Set<String> knownInMethods = Set.of("FrameRateCaps.menu", "FrameRateCaps.rates", "FrameRateCaps.targetMenu");
         Set<String> knownFields = Set.of("Prefs.PACE_CAPS", "Recommend.PACE");
@@ -270,7 +276,7 @@ public class Plug implements Opcodes {
                     if (!values.contains("45") || !values.contains("40")) continue;
                     if (c.name.startsWith(APP) && knownInMethods.contains(simple + "." + m.name.replace(KEPT, ""))) continue;
                     if (c.name.startsWith(APP) && at instanceof FieldInsnNode f && knownFields.contains(simple + "." + f.name)) continue;
-                    problems.add("a new list of frame rates " + values + " appeared in " + c.name + "." + m.name + ": it may need 55 and 50 too");
+                    warnings.add("a new list of frame rates " + values + " appeared in " + c.name + "." + m.name + ": if 55 and 50 are missing from a frame limit menu, this may be why (it can also be a harmless table)");
                 }
             }
         }

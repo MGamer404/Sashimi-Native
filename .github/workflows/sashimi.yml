@@ -481,6 +481,8 @@ jobs:
           if [ "$(cat dist/*/upstream-sha.txt | sort -u)" != "$SHA" ]; then echo "::error::the variants were not all built from commit $SHA"; exit 1; fi
           missing=""
           existing=$(gh release view "$TAG" --json assets,isDraft --jq 'select(.isDraft | not) | .assets[].name' 2>/dev/null || true)
+          # things a build noticed that did not stop it (the plug's SASHIMI WARNING lines), one per line, the same text only once
+          warns=$(jq -rs '[.[] | .warnings[]?] | unique | .[]' dist/signed-*/report.json 2>/dev/null || true)
           {
             echo "Peanuts Native **$VER** (upstream release [\`$TAG\`](https://github.com/$UPSTREAM/releases/tag/$TAG), commit \`${SHA:0:12}\`) with Sashimi changes."
             echo
@@ -502,6 +504,11 @@ jobs:
             echo
             echo "A change marked \`upstream-has-it\` was left out because the original app already has that feature."
             echo
+            if [ -n "$warns" ]; then
+              echo "**Heads-up:** published anyway, but the build noticed this:"
+              echo "$warns" | sed 's/^/- /'
+              echo
+            fi
             echo "**Licence:** this build includes GPL-3.0-or-later code (Lossless Scaling frame generation, ported from Eden), so the APK is GPL-3.0-or-later as a whole. The source is the upstream release above plus the files in this repository (\`outside/\`, or \`backup/\` where noted), built from commit \`${GITHUB_SHA:0:12}\` of this repository."
           } > notes.md
           # a draft left over from an earlier failed run is invisible to the app: replace it
@@ -527,6 +534,20 @@ jobs:
           for f in dist/signed-*/report.json; do
             if [ "$(jq -r '.method // ""' "$f")" = "backup" ]; then d=$(basename "$(dirname "$f")"); used="$used ${d#signed-}"; fi
           done
+          if [ -n "$warns" ]; then
+            gh label create heads-up --color FBCA04 --description "published, but the build noticed something" >/dev/null 2>&1 || true
+            wtitle="Published with a warning for upstream $TAG"
+            wopen=$(gh issue list --state open --label heads-up --search "\"$wtitle\" in:title" --json number --jq 'length')
+            if [ "$wopen" = "0" ]; then
+              gh issue create --assignee "$GITHUB_REPOSITORY_OWNER" --label heads-up --title "$wtitle" --body "Every variant was built and published. The build noticed this, and it did not stop it:
+
+          $(echo "$warns" | sed 's/^/- /')
+
+          Nothing is broken that the checks could find. If 50 or 55 fps is missing from a menu in this version, the first line is the likely reason. Close this issue when you have looked.
+
+          Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            fi
+          fi
           if [ -n "$used" ]; then
             gh label create backup-used --color FBCA04 --description "the backup method built a release" >/dev/null 2>&1 || true
             gh issue create --assignee "$GITHUB_REPOSITORY_OWNER" --label backup-used --title "Backup method used for upstream $TAG" --body "These versions were published, but the usual method did not get through, so the backup one built them: **$used**

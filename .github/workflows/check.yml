@@ -148,6 +148,8 @@ jobs:
             cat "out-$v.txt"
             if [ $ok = true ]; then
               echo "$v: ok" | tee -a summary.txt
+              # a warning does not make a variant "break": it is shown here and as an annotation, no issue
+              grep -h "^SASHIMI WARNING" "out-$v.txt" | sort -u | head -5 | tee -a summary.txt | while read -r line; do echo "::warning::$v: $line"; done || true
             else
               failed="$failed $v"
               echo "$v: BREAKS" | tee -a summary.txt
