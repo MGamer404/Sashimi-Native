@@ -90,17 +90,23 @@ jobs:
           git clone -q --depth 1 --branch "$ref" "$url" upstream
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           git -C upstream log --oneline -1
-          # a release tag gives the version the real build would use; a branch names its own in peanuts/VERSION
+          # a release tag gives the version the real build would use; a branch names its own in its VERSION file
           if vc=$(python3 patcher/tools/version_code.py "$ref" 2>/dev/null); then read -r ver code <<< "$vc"
           elif [[ "$ref" =~ ^v([0-9]+(\.[0-9]+)+) ]]; then ver="${BASH_REMATCH[1]}"; code=1
-          else ver=$(tr -d '[:space:]' < upstream/peanuts/VERSION); code=1; fi
+          else ver=$(tr -d '[:space:]' < "upstream/$(python3 patcher/tools/find_layout.py --source upstream | sed -n 's/^SASHIMI_VERSION_FILE=//p')"); code=1; fi
           echo "VER=$ver" >> "$GITHUB_ENV"
           echo "CODE=$code" >> "$GITHUB_ENV"
+
+      - name: Find where things are in this upstream version
+        if: steps.up.outputs.missing != 'true'
+        run: |
+          set -euo pipefail
+          python3 patcher/tools/find_layout.py --source upstream | tee -a "$GITHUB_ENV"
 
       - name: Android SDK packages, the versions upstream's build asks for
         if: steps.up.outputs.missing != 'true'
         run: |
-          B=upstream/android/app/build.gradle
+          B="upstream/$SASHIMI_APP_DIR/build.gradle"
           NDK=$(grep -oP "ndkVersion '\K[0-9.]+" "$B" | head -1)
           SDK=$(grep -oP "compileSdk \K[0-9]+" "$B" | head -1)
           CMK=$(grep -oP "cmake \{ path '[^']+'; version '\K[0-9.]+" "$B" | head -1)
@@ -111,7 +117,7 @@ jobs:
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
           retry "$SDKM" "platforms;android-$SDK" "build-tools;$SDK.0.0" "ndk;$NDK" "cmake;$CMK"
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
-          printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT" > upstream/android/app/local.properties
+          printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT" > "upstream/$SASHIMI_APP_DIR/local.properties"
 
       - name: Try every variant (compile with our changes plugged in, then check the compiled app)
         id: try
@@ -130,9 +136,9 @@ jobs:
             echo "::group::$v"
             export SASHIMI_VARIANT="$v" SASHIMI_REPORT="$RUNNER_TEMP/report-$v.json"
             export SASHIMI_FEATURES=$(jq -r --arg v "$v" '.[] | select(.name == $v) | .features | join(",")' patcher/variants.json)
-            rm -rf upstream/android/app/build
+            rm -rf "upstream/$SASHIMI_APP_DIR/build"
             build() {
-              (cd upstream/android/app && chmod +x ./gradlew && SASHIMI_NO_MIRROR="${1:-}" ./gradlew --no-daemon -I "$GITHUB_WORKSPACE/patcher/outside/sashimi.gradle" \
+              (cd "upstream/$SASHIMI_APP_DIR" && chmod +x ./gradlew && SASHIMI_NO_MIRROR="${1:-}" ./gradlew --no-daemon -I "$GITHUB_WORKSPACE/patcher/outside/sashimi.gradle" \
                 -PnxRelease=true -PnxNextendoClientId= -PnxApp=peanuts -PnxAppId="$SASHIMI_APP_ID" -PnxLabel="Sashimi Native" \
                 -PnxVersion="$VER" -PnxVersionCode="$CODE" -PnxPackEngine=fake \
                 compileReleaseJavaWithJavac processReleaseMainManifest -x preBuild) > "out-$v.txt" 2>&1

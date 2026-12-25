@@ -203,9 +203,16 @@ jobs:
           git -C upstream log --oneline -1
           echo "$SHA" > "$RUNNER_TEMP/upstream-sha.txt"
 
+      # Upstream moves things (0.2.3 moved the app folder, the version file and the scripts, and renamed the Java package), so nothing
+      # below writes those names in: tools/find_layout.py looks, and says what it found.
+      - name: Find where things are in this upstream version
+        run: |
+          set -euo pipefail
+          python3 patcher/tools/find_layout.py --source upstream | tee -a "$GITHUB_ENV"
+
       - name: Android SDK packages, the versions upstream's build asks for
         run: |
-          B=upstream/android/app/build.gradle
+          B="upstream/$SASHIMI_APP_DIR/build.gradle"
           NDK=$(grep -oP "ndkVersion '\K[0-9.]+" "$B" | head -1)
           SDK=$(grep -oP "compileSdk \K[0-9]+" "$B" | head -1)
           CMK=$(grep -oP "cmake \{ path '[^']+'; version '\K[0-9.]+" "$B" | head -1)
@@ -218,18 +225,18 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/$NDK" >> "$GITHUB_ENV"
-          printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT" > upstream/android/app/local.properties
+          printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT" > "upstream/$SASHIMI_APP_DIR/local.properties"
 
       - name: Build the on-device packer stage
         run: |
           retry() { for t in 1 2 3; do "$@" && return 0; [ $t = 3 ] && return 1; echo "::warning::attempt $t failed (often a download server); again in $((t*120)) s"; sleep $((t*120)); done; }
           cd upstream
-          stage() { rm -rf "$RUNNER_TEMP/pw"; mkdir -p "$RUNNER_TEMP/pw"; zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/pw" all; }
+          stage() { rm -rf "$RUNNER_TEMP/pw"; mkdir -p "$RUNNER_TEMP/pw"; zsh "$SASHIMI_SCRIPTS/ondevice-stage.sh" "$RUNNER_TEMP/pw" all; }
           retry stage
 
       # The maintainer's release carries shader "prewarm" data for some games (less stutter on a first start). It is not in the source;
       # upstream's CONTRIBUTING.md says to take it from the signed APK to reproduce a release, and their build then checks every
-      # file against the checksums that ARE in the source (peanuts/prewarm-sha256.tsv). The download is checked first.
+      # file against the checksums that ARE in the source (prewarm-sha256.tsv). The download is checked first.
       - name: Look at the official APK (shader prewarm data, and how it gets game data)
         run: |
           set -euo pipefail
@@ -278,7 +285,7 @@ jobs:
           export NX_SIGN_STORE="$RUNNER_TEMP/throwaway.jks" NX_SIGN_ALIAS=throwaway NX_SIGN_PASS=throwaway
           export SASHIMI_FEATURES=$(jq -r --arg v "$SASHIMI_VARIANT" '.[] | select(.name == $v) | .features | join(",")' patcher/variants.json)
           export SASHIMI_REPORT="$RUNNER_TEMP/report.json"
-          cd upstream/android/app
+          cd "upstream/$SASHIMI_APP_DIR"
           chmod +x ./gradlew
           # attempts 1 and 3 read Maven Central from Google's copy, attempt 2 from the original server (tools/gradle-mirror.gradle)
           n=0
@@ -307,7 +314,7 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/out"; mkdir -p "$out"
           apk="$out/SashimiNative-$VER-$SASHIMI_VARIANT.apk"
-          cp "$(ls upstream/android/app/out/*.apk | head -1)" "$apk"
+          cp "$(ls "upstream/$SASHIMI_APP_DIR"/out/*.apk | head -1)" "$apk"
           kits=(); [ "$NX_KITS" = remote ] && kits=(--official-kits "$RUNNER_TEMP/official-kits.tsv")
           python3 patcher/tools/verify_apk.py "${kits[@]}" --apk "$apk" --variant "$SASHIMI_VARIANT" \
             --package "dev.nxnative.android.$SASHIMI_APP_ID" --code "$CODE" --name "$VER" --report "$RUNNER_TEMP/report.json"

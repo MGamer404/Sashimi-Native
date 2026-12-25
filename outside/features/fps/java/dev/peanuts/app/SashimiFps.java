@@ -1,4 +1,4 @@
-package dev.nxnative.android;
+package dev.peanuts.app;
 
 /**
  * SASHIMI: 50 and 55 fps frame limits. Each method takes what upstream's method (or list) gives and adds the two rates;

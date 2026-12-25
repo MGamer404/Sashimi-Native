@@ -180,6 +180,7 @@ def main():
         return cache[key]
 
     def run_check(c):
+        c = {k: (expand(v) if isinstance(v, str) else v) for k, v in c.items()}   # {{env:NAME}} may stand in any text of a check (the app's package, for one)
         t = c["type"]
         if t == "manifest":
             return expand(c["text"]) in manifest

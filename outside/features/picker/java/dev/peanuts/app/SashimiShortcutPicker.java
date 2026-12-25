@@ -1,4 +1,4 @@
-package dev.nxnative.android;
+package dev.peanuts.app;
 
 import android.app.Activity;
 import android.content.Intent;

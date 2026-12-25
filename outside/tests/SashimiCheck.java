@@ -1,4 +1,4 @@
-package dev.nxnative.android;
+package dev.peanuts.app;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -23,7 +23,7 @@ public final class SashimiCheck {
     }
 
     private static boolean present(String name) {
-        try { Class.forName("dev.nxnative.android." + name, false, SashimiCheck.class.getClassLoader()); return true; }
+        try { Class.forName("dev.peanuts.app." + name, false, SashimiCheck.class.getClassLoader()); return true; }
         catch (ClassNotFoundException e) { return false; }
     }
 
@@ -37,14 +37,14 @@ public final class SashimiCheck {
 
     private static boolean remoteControlStaysOff() {
         try {
-            java.lang.reflect.Method m = Class.forName("dev.nxnative.android.AdbControl").getDeclaredMethod("allowed", boolean.class, boolean.class);
+            java.lang.reflect.Method m = Class.forName("dev.peanuts.app.AdbControl").getDeclaredMethod("allowed", boolean.class, boolean.class);
             m.setAccessible(true);
             return Boolean.FALSE.equals(m.invoke(null, true, false));
         } catch (ReflectiveOperationException e) { return false; }
     }
 
     private static void feature(String name, String variant, String repo) throws Exception {
-        java.lang.reflect.Method m = Class.forName("dev.nxnative.android." + name).getDeclaredMethod("run", String.class, String.class);
+        java.lang.reflect.Method m = Class.forName("dev.peanuts.app." + name).getDeclaredMethod("run", String.class, String.class);
         m.setAccessible(true);
         m.invoke(null, variant, repo);
     }

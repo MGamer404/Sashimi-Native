@@ -36,7 +36,7 @@ import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
 public class Plug implements Opcodes {
-    static final String APP = "dev/nxnative/android/";
+    static String APP = "dev/nxnative/android/";   // the app's own package as a path with a / at the end: the 3rd argument says (upstream renamed it in 0.2.3)
     static final String KEPT = "$sashimi";   // upstream's own method, renamed, when ours wraps it
 
     static final Map<String, ClassNode> classes = new TreeMap<>();
@@ -48,6 +48,7 @@ public class Plug implements Opcodes {
     public static void main(String[] args) throws IOException {
         Path dir = Path.of(args[0]);
         Set<String> features = new HashSet<>(Arrays.asList(args[1].split(",")));
+        if (args.length > 2 && !args[2].isEmpty()) APP = args[2].endsWith("/") ? args[2] : args[2] + "/";
         try (Stream<Path> walk = Files.walk(dir)) {
             for (Path p : walk.filter(p -> p.toString().endsWith(".class")).collect(Collectors.toList())) {
                 ClassNode c = new ClassNode();

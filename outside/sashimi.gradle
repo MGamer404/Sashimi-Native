@@ -45,9 +45,33 @@ gradle.beforeProject { project ->
             android.defaultConfig.buildConfigField('String', 'SASHIMI_REPO', "\"$repo\"".toString())
             android.defaultConfig.buildConfigField('String', 'SASHIMI_VARIANT', "\"$variant\"".toString())
         }
+        // Our Java is written for the package the app has had since 0.2.3 (dev.peanuts.app). Upstream's own name for it is read from the
+        // app's namespace (or SASHIMI_PKG), and a copy of our files with that name is what gets compiled: if upstream renames it again,
+        // nothing here has to change.
+        def ourPackage = 'dev.peanuts.app'
+        def appPackage = System.getenv('SASHIMI_PKG') ?: null
+        components.finalizeDsl { android -> if (!appPackage) appPackage = android.namespace }
         components.onVariants(components.selector().all()) { v ->
-            added.each { f -> v.sources.java.addStaticSourceDirectory(new File(here, "features/$f/java").absolutePath) }
-            if (added.contains('picker')) v.sources.manifests.addStaticManifestFile(new File(here, 'features/picker/AndroidManifest.xml').absolutePath)
+            def generated = new File(project.layout.buildDirectory.get().asFile, 'sashimi-sources')
+            generated.deleteDir()
+            def retarget = { String text -> text.replace(ourPackage, appPackage).replace(ourPackage.replace('.', '/'), appPackage.replace('.', '/')) }
+            added.each { f ->
+                def from = new File(here, "features/$f/java")
+                def to = new File(generated, "$f/java")
+                from.eachFileRecurse(groovy.io.FileType.FILES) { file ->
+                    def relative = retarget(from.toPath().relativize(file.toPath()).toString().replace('\\', '/'))
+                    def target = new File(to, relative)
+                    target.parentFile.mkdirs()
+                    target.setText(retarget(file.getText('UTF-8')), 'UTF-8')
+                }
+                v.sources.java.addStaticSourceDirectory(to.absolutePath)
+            }
+            if (added.contains('picker')) {
+                def manifest = new File(generated, 'picker/AndroidManifest.xml')
+                manifest.parentFile.mkdirs()
+                manifest.setText(retarget(new File(here, 'features/picker/AndroidManifest.xml').getText('UTF-8')), 'UTF-8')
+                v.sources.manifests.addStaticManifestFile(manifest.absolutePath)
+            }
         }
 
         // ASM (reads and writes compiled Java classes) for Plug.java
@@ -60,7 +84,7 @@ gradle.beforeProject { project ->
             task.doLast {
                 def java = new File(System.getProperty('java.home'), 'bin/java').path
                 def command = [java, '-cp', asm.files.join(File.pathSeparator), new File(here, 'Plug.java').path,
-                               task.destinationDirectory.get().asFile.path, added.join(',')].collect { it.toString() }
+                               task.destinationDirectory.get().asFile.path, added.join(','), appPackage.replace('.', '/') + '/'].collect { it.toString() }
                 def process = new ProcessBuilder(command).redirectErrorStream(true).start()
                 def output = process.inputStream.getText('UTF-8')
                 println output

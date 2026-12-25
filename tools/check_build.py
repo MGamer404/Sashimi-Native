@@ -24,6 +24,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from find_layout import find_file, layout   # noqa: E402  where upstream keeps things, and what its Java package is called
+OUR_PACKAGE = "dev.peanuts.app"             # the package our own Java is written for (outside/sashimi.gradle gives it the app's real one)
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 
 problems = []
@@ -64,11 +67,11 @@ def check_manifest(path, features):
 
 
 def check_host(source):
-    path = source / "dm" / "host" / "hle_fpslock.c"
+    path = find_file(source, "hle_fpslock.c", "engine/host", "dm/host")
     text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
     stores = re.search(r"\bnxhost_fps_limit_set\s*\(\s*int\s+(\w+)\s*\)\s*\{[^}]*?\batomic_store\s*\(\s*&g_fps_limit\s*,\s*"
                        r"(?:\1\s*>\s*0\s*\?\s*\1\s*:\s*0|\1)\s*\)", text)
-    result(bool(stores), "the frame limiter still takes any rate it is given while the game runs (dm/host/hle_fpslock.c)")
+    result(bool(stores), "the frame limiter still takes any rate it is given while the game runs (hle_fpslock.c)")
     reads = re.search(r"getenv\(\s*\"DM_FPS_LIMIT\"\s*\)[\s\S]{0,300}?\b(?:atoi|atol|strtol|strtoul)\s*\(", text)
     result(bool(reads), "the frame limiter still reads DM_FPS_LIMIT as a plain number at the start")
 
@@ -86,7 +89,9 @@ def main():
         print("refusing: these checks execute upstream's code, so they run on the CI machine only (use --allow-local to override)")
         return 1
     source = Path(a.source)
-    app = source / "android" / "app"
+    lay = layout(source)
+    app = source / lay["SASHIMI_APP_DIR"]
+    pkg = lay["SASHIMI_PKG"]
     features = features_of(a.variant, a.report)
 
     manifest = newest(app, "build/intermediates/merged_manifest*/release/**/AndroidManifest.xml", "the merged manifest")
@@ -105,11 +110,19 @@ def main():
         tests = [ROOT / "outside" / "tests" / "SashimiCheck.java"]
         for f in features:   # only this variant's features: another feature's trouble must not stop it
             tests += sorted((ROOT / "outside" / "features" / f / "test").glob("*.java"))
-        c = subprocess.run(["javac", "-encoding", "UTF-8", "-cp", cp, "-d", tmp, *map(str, tests)], capture_output=True, text=True)
+        # our test files are written for OUR_PACKAGE: compile copies with the app's real one
+        src, out = Path(tmp) / "src", Path(tmp) / "classes"
+        src.mkdir(); out.mkdir()
+        copies = []
+        for t in tests:
+            text = t.read_text(encoding="utf-8").replace(OUR_PACKAGE, pkg).replace(OUR_PACKAGE.replace(".", "/"), pkg.replace(".", "/"))
+            (src / t.name).write_text(text, encoding="utf-8")
+            copies.append(src / t.name)
+        c = subprocess.run(["javac", "-encoding", "UTF-8", "-cp", cp, "-d", str(out), *map(str, copies)], capture_output=True, text=True)
         if c.returncode:
             result(False, "the test of the compiled app does not compile:\n" + c.stdout + c.stderr)
         else:
-            r = subprocess.run(["java", "-ea", "-cp", os.pathsep.join([tmp, cp]), "dev.nxnative.android.SashimiCheck",
+            r = subprocess.run(["java", "-ea", "-cp", os.pathsep.join([str(out), cp]), pkg + ".SashimiCheck",
                                 ",".join(features), a.version, a.variant, a.repo], capture_output=True, text=True)
             print(r.stdout, end="")
             result(r.returncode == 0, "the compiled app does what each feature promises" + ("" if r.returncode == 0 else "\n" + r.stderr[-3000:]))
