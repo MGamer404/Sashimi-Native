@@ -103,6 +103,15 @@ jobs:
           set -euo pipefail
           python3 patcher/tools/find_layout.py --source upstream | tee -a "$GITHUB_ENV"
 
+      # From 0.2.3 upstream keeps each game's large tables outside the source (scripts/tables.py); its own build stops until they are fetched,
+      # and its own CI fetches them first. Older versions have no such script, so nothing happens.
+      - name: Fetch the large game tables upstream's build asks for
+        if: steps.up.outputs.missing != 'true'
+        run: |
+          set -euo pipefail
+          retry() { for t in 1 2 3; do "$@" && return 0; [ $t = 3 ] && return 1; echo "::warning::attempt $t failed (often a download server); again in $((t*120)) s"; sleep $((t*120)); done; }
+          if [ -f "upstream/$SASHIMI_SCRIPTS/tables.py" ]; then (cd upstream && retry python3 "$SASHIMI_SCRIPTS/tables.py" get); else echo "this upstream version has no tables.py"; fi
+
       - name: Android SDK packages, the versions upstream's build asks for
         if: steps.up.outputs.missing != 'true'
         run: |
